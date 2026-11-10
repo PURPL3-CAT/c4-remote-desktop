@@ -747,7 +747,7 @@ function initPeer() {
                     return;
                 }
                 activeCall = call;
-                call.answer();
+                call.answer(undefined, { sdpTransform: window.c4VideoCodecs.prefer });
                 call.on("stream", stream => {
                     if (activeCall !== call || !authenticated) {
                         call.close();

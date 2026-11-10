@@ -306,7 +306,9 @@ async function startVideoCall(conn, resolutionName) {
             videoTrack.stop();
             return;
         }
-        const call = peer.call(conn.peer, new MediaStream([videoTrack]));
+        const call = peer.call(conn.peer, new MediaStream([videoTrack]), {
+            sdpTransform: window.c4VideoCodecs.prefer
+        });
         if (!call) {
             videoTrack.stop();
             throw new Error("Video connection could not be started.");
