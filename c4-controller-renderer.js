@@ -8,6 +8,7 @@ let authAttempted = false;
 let inputCaptureActive = false;
 let sessionCode = null;
 let sessionNonce = null;
+let sessionCodecPreference = "h264";
 let nextInputSequence = 0;
 let inputQueue = Promise.resolve();
 let peerRecovery = null;
@@ -42,6 +43,7 @@ const mouseSpeedValueEl = document.getElementById("mouse-speed-value");
 const scrollSpeedEl = document.getElementById("scroll-speed");
 const scrollSpeedValueEl = document.getElementById("scroll-speed-value");
 const resolutionEl = document.getElementById("stream-resolution");
+const codecEl = document.getElementById("video-codec");
 const vaultPinEl = document.getElementById("credential-vault-pin");
 const vaultStatusEl = document.getElementById("credential-vault-status");
 const unlockCredentialsButton = document.getElementById("unlock-credentials-btn");
@@ -52,18 +54,32 @@ const DEFAULT_SETTINGS = {
     audio: false,
     mouseSpeed: 1,
     scrollMultiplier: 1,
-    resolution: "1280x720"
+    resolution: "1280x720",
+    codec: "h264"
 };
 const RESOLUTIONS = new Set([
     "1280x720", "960x540", "640x360",
     "1920x1080", "2560x1440", "3840x2160"
 ]);
+const VIDEO_CODECS = new Set(["h264", "vp9", "vp8"]);
 let settings = { ...DEFAULT_SETTINGS };
 
 ctx.imageSmoothingEnabled = false;
 
 function setStatus(message) {
     statusEl.textContent = message;
+}
+
+function formatCandidate(candidate) {
+    if (!candidate) {
+        return "—";
+    }
+    const address = candidate.address || candidate.ip;
+    const endpoint = address
+        ? `${address.includes(":") && !address.startsWith("[") ? `[${address}]` : address}` +
+            (Number.isFinite(candidate.port) ? `:${candidate.port}` : "")
+        : "address unavailable";
+    return `${candidate.candidateType || "candidate"} (${endpoint})`;
 }
 
 function setVaultStatus(message) {
@@ -413,7 +429,7 @@ async function updateDebugStats() {
         setDebugValue("debug-jitter", jitterStreams ? `${(jitter / jitterStreams * 1000).toFixed(1)} ms` : "—");
         setDebugValue("debug-codec", codec && codec.mimeType ? codec.mimeType : "—");
         setDebugValue("debug-route", localCandidate && remoteCandidate
-            ? `${localCandidate.candidateType} → ${remoteCandidate.candidateType}` +
+            ? `Local ${formatCandidate(localCandidate)} → Remote ${formatCandidate(remoteCandidate)}` +
                 (localCandidate.protocol ? ` (${localCandidate.protocol})` : "")
             : "—");
         const availableBandwidth = pair && (
@@ -457,7 +473,8 @@ function loadSettings() {
                 stored.scrollMultiplier >= 0.25 && stored.scrollMultiplier <= 3
                 ? stored.scrollMultiplier
                 : DEFAULT_SETTINGS.scrollMultiplier,
-            resolution: RESOLUTIONS.has(stored.resolution) ? stored.resolution : DEFAULT_SETTINGS.resolution
+            resolution: RESOLUTIONS.has(stored.resolution) ? stored.resolution : DEFAULT_SETTINGS.resolution,
+            codec: VIDEO_CODECS.has(stored.codec) ? stored.codec : DEFAULT_SETTINGS.codec
         };
     } catch (error) {
         console.error("Could not load controller settings:", error);
@@ -469,6 +486,7 @@ function loadSettings() {
     scrollSpeedEl.value = String(settings.scrollMultiplier);
     scrollSpeedValueEl.value = `${settings.scrollMultiplier}×`;
     resolutionEl.value = settings.resolution;
+    codecEl.value = settings.codec;
     applyCanvasResolution();
     audio.muted = !settings.audio;
 }
@@ -747,7 +765,9 @@ function initPeer() {
                     return;
                 }
                 activeCall = call;
-                call.answer(undefined, { sdpTransform: window.c4VideoCodecs.prefer });
+                call.answer(undefined, {
+                    sdpTransform: sdp => window.c4VideoCodecs.prefer(sdp, sessionCodecPreference)
+                });
                 call.on("stream", stream => {
                     if (activeCall !== call || !authenticated) {
                         call.close();
@@ -895,11 +915,13 @@ document.getElementById("connect-btn").addEventListener("click", () => {
             authenticated = true;
             nextInputSequence = 0;
             inputQueue = Promise.resolve();
+            sessionCodecPreference = settings.codec;
             setupInputCapture();
             connection.send({
                 type: "auth-complete",
                 audio: settings.audio,
-                resolution: settings.resolution
+                resolution: settings.resolution,
+                codec: sessionCodecPreference
             });
             setStatus("authenticated; waiting for screen stream");
             return;
@@ -999,6 +1021,12 @@ resolutionEl.addEventListener("change", () => {
     applyCanvasResolution();
     saveSettings();
     sendRemoteSetting({ type: "resolution-settings", resolution: settings.resolution });
+});
+
+codecEl.addEventListener("change", () => {
+    settings.codec = VIDEO_CODECS.has(codecEl.value) ? codecEl.value : DEFAULT_SETTINGS.codec;
+    codecEl.value = settings.codec;
+    saveSettings();
 });
 
 document.getElementById("fullscreen-btn").addEventListener("click", () => {

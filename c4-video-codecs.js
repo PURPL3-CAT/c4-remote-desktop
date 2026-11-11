@@ -1,11 +1,17 @@
 (() => {
-    const preferredCodecs = ["h264", "vp9", "vp8"];
+    const supportedCodecs = ["h264", "vp9", "vp8"];
 
-    function preferVideoCodecs(sdp) {
+    function getCodecOrder(requestedCodec) {
+        const preferredCodec = supportedCodecs.includes(requestedCodec) ? requestedCodec : "h264";
+        return [preferredCodec, ...supportedCodecs.filter(codec => codec !== preferredCodec)];
+    }
+
+    function preferVideoCodecs(sdp, requestedCodec = "h264") {
         if (typeof sdp !== "string") {
             return sdp;
         }
 
+        const preferredCodecs = getCodecOrder(requestedCodec);
         const lines = sdp.split(/\r?\n/);
         for (let sectionStart = 0; sectionStart < lines.length;) {
             let sectionEnd = sectionStart + 1;
@@ -55,9 +61,9 @@
     }
 
     if (typeof module !== "undefined" && module.exports) {
-        module.exports = { preferVideoCodecs };
+        module.exports = { preferVideoCodecs, getCodecOrder };
     }
     if (typeof window !== "undefined") {
-        window.c4VideoCodecs = { prefer: preferVideoCodecs };
+        window.c4VideoCodecs = { prefer: preferVideoCodecs, getOrder: getCodecOrder };
     }
 })();

@@ -284,8 +284,9 @@ async function setRemoteAudio(enabled, conn) {
     }
 }
 
-async function startVideoCall(conn, resolutionName) {
+async function startVideoCall(conn, resolutionName, codecPreference) {
     sessionResolution = VIDEO_RESOLUTIONS[resolutionName] ? resolutionName : "1280x720";
+    const requestedCodec = ["h264", "vp9", "vp8"].includes(codecPreference) ? codecPreference : "h264";
     const sourceTrack = desktopStream && desktopStream.getVideoTracks()[0];
     if (!sourceTrack) {
         throw new Error("Screen video track is unavailable.");
@@ -307,7 +308,7 @@ async function startVideoCall(conn, resolutionName) {
             return;
         }
         const call = peer.call(conn.peer, new MediaStream([videoTrack]), {
-            sdpTransform: window.c4VideoCodecs.prefer
+            sdpTransform: sdp => window.c4VideoCodecs.prefer(sdp, requestedCodec)
         });
         if (!call) {
             videoTrack.stop();
@@ -501,7 +502,7 @@ function initPeer(deviceId) {
                             return;
                         }
                         try {
-                            await startVideoCall(conn, message.resolution);
+                            await startVideoCall(conn, message.resolution, message.codec);
                         } catch (error) {
                             console.error("Could not start video stream:", error);
                             conn.send({ type: "resolution-error" });

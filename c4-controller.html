@@ -37,6 +37,7 @@
         #debug-panel dl { display: grid; grid-template-columns: 1fr auto; gap: 7px 12px; margin: 0; font-size: 12px; }
         #debug-panel dt { color: var(--sub); }
         #debug-panel dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+        #debug-route { max-width: 190px; overflow-wrap: anywhere; }
         #debug-panel .debug-section { margin: 12px 0 7px; padding-top: 9px; border-top: 1px solid #222; font-size: 12px; }
         #debug-panel-status { margin: 10px 0 0; color: var(--sub); font-size: 11px; }
         #settings-panel label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; font-size: 12px; }
@@ -88,6 +89,15 @@
                 <option value="3840x2160">3840 × 2160 (4K)</option>
             </select>
         </label>
+        <label for="video-codec">
+            <span>Requested video codec</span>
+            <select id="video-codec">
+                <option value="h264">H.264</option>
+                <option value="vp9">VP9</option>
+                <option value="vp8">VP8</option>
+            </select>
+        </label>
+        <p>Applies to the next connection. WebRTC may use another codec if the requested one is unavailable.</p>
         <section id="credential-vault" aria-label="Saved connection">
             <strong>Saved connection</strong>
             <p>Encrypted on this browser. Unlock once each time the page opens; use a long passphrase for better protection.</p>
