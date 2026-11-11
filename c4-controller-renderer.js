@@ -44,6 +44,9 @@ const scrollSpeedEl = document.getElementById("scroll-speed");
 const scrollSpeedValueEl = document.getElementById("scroll-speed-value");
 const resolutionEl = document.getElementById("stream-resolution");
 const codecEl = document.getElementById("video-codec");
+const jitterBufferTargetEl = document.getElementById("jitter-buffer-target");
+const jitterBufferTargetValueEl = document.getElementById("jitter-buffer-target-value");
+const jitterBufferStatusEl = document.getElementById("jitter-buffer-status");
 const vaultPinEl = document.getElementById("credential-vault-pin");
 const vaultStatusEl = document.getElementById("credential-vault-status");
 const unlockCredentialsButton = document.getElementById("unlock-credentials-btn");
@@ -55,19 +58,58 @@ const DEFAULT_SETTINGS = {
     mouseSpeed: 1,
     scrollMultiplier: 1,
     resolution: "1280x720",
-    codec: "h264"
+    codec: "h264",
+    jitterBufferTargetMs: 0
 };
 const RESOLUTIONS = new Set([
     "1280x720", "960x540", "640x360",
     "1920x1080", "2560x1440", "3840x2160"
 ]);
 const VIDEO_CODECS = new Set(["h264", "vp9", "vp8"]);
+const originalJitterBufferTargets = new WeakMap();
 let settings = { ...DEFAULT_SETTINGS };
 
 ctx.imageSmoothingEnabled = false;
 
 function setStatus(message) {
     statusEl.textContent = message;
+}
+
+function updateJitterBufferTarget() {
+    const target = settings.jitterBufferTargetMs;
+    jitterBufferTargetValueEl.value = target === 0 ? "Auto" : `${target} ms`;
+
+    const receiver = activeCall && activeCall.peerConnection
+        ? activeCall.peerConnection.getReceivers().find(candidate =>
+            candidate.track && candidate.track.kind === "video")
+        : null;
+    if (!receiver) {
+        jitterBufferStatusEl.textContent = target === 0
+            ? "Automatic WebRTC buffering."
+            : "Requested target will apply when video connects.";
+        return;
+    }
+    if (!("jitterBufferTarget" in receiver)) {
+        jitterBufferStatusEl.textContent = target > 0
+            ? "This runtime does not support setting the WebRTC jitter buffer target."
+            : "Automatic WebRTC buffering.";
+        return;
+    }
+
+    if (!originalJitterBufferTargets.has(receiver)) {
+        originalJitterBufferTargets.set(receiver, receiver.jitterBufferTarget);
+    }
+    try {
+        receiver.jitterBufferTarget = target === 0
+            ? originalJitterBufferTargets.get(receiver)
+            : target;
+        jitterBufferStatusEl.textContent = target === 0
+            ? "Automatic WebRTC buffering."
+            : `Requested ${target} ms; actual buffering remains adaptive.`;
+    } catch (error) {
+        console.error("Could not set the WebRTC jitter buffer target:", error);
+        jitterBufferStatusEl.textContent = `Jitter buffer target could not be set: ${error.message}`;
+    }
 }
 
 function formatCandidate(candidate) {
@@ -474,7 +516,11 @@ function loadSettings() {
                 ? stored.scrollMultiplier
                 : DEFAULT_SETTINGS.scrollMultiplier,
             resolution: RESOLUTIONS.has(stored.resolution) ? stored.resolution : DEFAULT_SETTINGS.resolution,
-            codec: VIDEO_CODECS.has(stored.codec) ? stored.codec : DEFAULT_SETTINGS.codec
+            codec: VIDEO_CODECS.has(stored.codec) ? stored.codec : DEFAULT_SETTINGS.codec,
+            jitterBufferTargetMs: Number.isInteger(stored.jitterBufferTargetMs) &&
+                stored.jitterBufferTargetMs >= 0 && stored.jitterBufferTargetMs <= 500
+                ? stored.jitterBufferTargetMs
+                : DEFAULT_SETTINGS.jitterBufferTargetMs
         };
     } catch (error) {
         console.error("Could not load controller settings:", error);
@@ -487,6 +533,8 @@ function loadSettings() {
     scrollSpeedValueEl.value = `${settings.scrollMultiplier}×`;
     resolutionEl.value = settings.resolution;
     codecEl.value = settings.codec;
+    jitterBufferTargetEl.value = String(settings.jitterBufferTargetMs);
+    updateJitterBufferTarget();
     applyCanvasResolution();
     audio.muted = !settings.audio;
 }
@@ -674,6 +722,7 @@ function closeConnection() {
     updateRemoteVideoStats();
     const call = activeCall;
     activeCall = null;
+    updateJitterBufferTarget();
     if (call) {
         call.close();
     }
@@ -774,6 +823,7 @@ function initPeer() {
                         return;
                     }
                     video.srcObject = stream;
+                    updateJitterBufferTarget();
                     video.muted = true;
                     startFastPreview();
                     setStatus("video stream received; waiting for first frame…");
@@ -963,6 +1013,7 @@ document.getElementById("connect-btn").addEventListener("click", () => {
         updateRemoteVideoStats();
         const call = activeCall;
         activeCall = null;
+        updateJitterBufferTarget();
         if (call) {
             call.close();
         }
@@ -1027,6 +1078,15 @@ codecEl.addEventListener("change", () => {
     settings.codec = VIDEO_CODECS.has(codecEl.value) ? codecEl.value : DEFAULT_SETTINGS.codec;
     codecEl.value = settings.codec;
     saveSettings();
+});
+
+jitterBufferTargetEl.addEventListener("input", () => {
+    settings.jitterBufferTargetMs = Number(jitterBufferTargetEl.value);
+    jitterBufferTargetValueEl.value = settings.jitterBufferTargetMs === 0
+        ? "Auto"
+        : `${settings.jitterBufferTargetMs} ms`;
+    saveSettings();
+    updateJitterBufferTarget();
 });
 
 document.getElementById("fullscreen-btn").addEventListener("click", () => {

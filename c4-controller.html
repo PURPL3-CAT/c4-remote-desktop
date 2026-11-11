@@ -98,6 +98,13 @@
             </select>
         </label>
         <p>Applies to the next connection. WebRTC may use another codec if the requested one is unavailable.</p>
+        <label for="jitter-buffer-target">
+            <span>Video jitter buffer target</span>
+            <input id="jitter-buffer-target" type="range" min="0" max="500" step="10" value="0">
+            <output id="jitter-buffer-target-value" for="jitter-buffer-target">Auto</output>
+        </label>
+        <p>Auto uses WebRTC defaults. A higher target can smooth jitter but adds delay; the actual buffer remains adaptive.</p>
+        <p id="jitter-buffer-status" role="status" aria-live="polite">Automatic WebRTC buffering.</p>
         <section id="credential-vault" aria-label="Saved connection">
             <strong>Saved connection</strong>
             <p>Encrypted on this browser. Unlock once each time the page opens; use a long passphrase for better protection.</p>
