@@ -567,8 +567,7 @@ function scaleInputValue(value, multiplier) {
 }
 
 function sendInput(event) {
-    const connection = inputConn || dataConn;
-    if (!authenticated || !connection || !connection.open) {
+    if (!authenticated || !dataConn || !dataConn.open) {
         return;
     }
     const code = sessionCode;
@@ -576,15 +575,24 @@ function sendInput(event) {
     const sequence = ++nextInputSequence;
     inputQueue = inputQueue.then(async () => {
         const proof = await window.c4auth.createInputProof(code, nonce, sequence, event);
-        if (authenticated && (inputConn || dataConn) === connection && connection.open) {
-            connection.send({ type: "input", nonce, sequence, event, proof });
+        const connection = inputConn && inputConn.open ? inputConn : dataConn;
+        if (authenticated && connection && connection.open) {
+            const message = { type: "input", nonce, sequence, event, proof };
+            try {
+                connection.send(message);
+            } catch (error) {
+                if (connection === dataConn || !dataConn || !dataConn.open) {
+                    throw error;
+                }
+                console.error("Input channel send failed; falling back to control channel:", error);
+                closeInputConnection();
+                dataConn.send(message);
+            }
         }
     }).catch(error => {
         console.error("Could not authenticate input:", error);
-        if (dataConn === connection) {
-            closeConnection();
-            setStatus("input authentication failed");
-        }
+        closeConnection();
+        setStatus("input authentication failed");
     });
 }
 
@@ -706,6 +714,14 @@ function teardownInputCapture() {
     }
 }
 
+function closeInputConnection() {
+    const connection = inputConn;
+    inputConn = null;
+    if (connection) {
+        connection.close();
+    }
+}
+
 function closeConnection() {
     authenticated = false;
     authAttempted = false;
@@ -731,6 +747,7 @@ function closeConnection() {
     if (audioCall) {
         audioCall.close();
     }
+    closeInputConnection();
     video.srcObject = null;
     audio.srcObject = null;
     audio.muted = true;
@@ -903,11 +920,22 @@ document.getElementById("connect-btn").addEventListener("click", () => {
     }
     dataConn = connection;
 
-    // Open a second unreliable/unordered channel for high-frequency input
-    // This prevents head-of-line blocking on the reliable control channel
-    const inputChannel = peer.connect(targetId, { reliable: false, label: "c4-input" });
+    // Keep high-frequency input separate from control messages while preserving
+    // the sequence order required by authenticated input validation.
+    const inputChannel = peer.connect(targetId, { reliable: true, label: "c4-input" });
     if (inputChannel) {
         inputConn = inputChannel;
+        inputChannel.on("close", () => {
+            if (inputConn === inputChannel) {
+                inputConn = null;
+            }
+        });
+        inputChannel.on("error", error => {
+            console.error("Input data connection error:", error);
+            if (inputConn === inputChannel) {
+                inputConn = null;
+            }
+        });
     }
 
     connection.on("open", () => {
@@ -998,6 +1026,7 @@ document.getElementById("connect-btn").addEventListener("click", () => {
         if (dataConn !== connection) {
             return;
         }
+        closeInputConnection();
         clearTimeout(videoFrameTimeout);
         videoFrameTimeout = null;
         authenticated = false;

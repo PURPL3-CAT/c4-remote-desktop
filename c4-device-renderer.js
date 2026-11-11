@@ -3,6 +3,7 @@ let peerRecovery = null;
 let desktopStream = null;
 let captureSourceId = null;
 let dataConn = null;
+let inputConn = null;
 let activeCall = null;
 let activeVideoTrack = null;
 let videoStatsTimer = null;
@@ -389,6 +390,11 @@ function closeConnection() {
     }
     const connection = dataConn;
     dataConn = null;
+    const inputConnection = inputConn;
+    inputConn = null;
+    if (inputConnection) {
+        inputConnection.close();
+    }
     if (connection) {
         connection.close();
     }
@@ -435,20 +441,31 @@ function initPeer(deviceId) {
                     conn.close();
                     return;
                 }
-                if (dataConn) {
-                    conn.close();
-                    return;
+                const isInputConnection = conn.label === "c4-input";
+                if (isInputConnection) {
+                    if (!dataConn || conn.peer !== dataConn.peer || inputConn) {
+                        conn.close();
+                        return;
+                    }
+                    inputConn = conn;
+                } else {
+                    if (dataConn) {
+                        conn.close();
+                        return;
+                    }
+                    dataConn = conn;
+                    authenticated = false;
                 }
-                dataConn = conn;
-                authenticated = false;
-                const authTimeout = setTimeout(() => {
+                const authTimeout = isInputConnection ? null : setTimeout(() => {
                     if (dataConn === conn && !authenticated) {
                         conn.close();
                     }
                 }, 30_000);
-                let inputConnAccepted = false;
 
                 conn.on("open", async () => {
+                    if (isInputConnection) {
+                        return;
+                    }
                     if (!desktopStream || desktopStream.getVideoTracks().every(track => track.readyState !== "live")) {
                         setStatus("connection rejected because screen sharing is not active");
                         conn.close();
@@ -466,11 +483,11 @@ function initPeer(deviceId) {
                 });
 
                 conn.on("data", async message => {
-                    if (dataConn !== conn && !inputConnAccepted && conn !== inputConn) {
+                    if (dataConn !== conn && inputConn !== conn) {
                         return;
                     }
 
-                    if (message.type === "auth-response" && !authenticated) {
+                    if (message.type === "auth-response" && conn === dataConn && !authenticated) {
                         try {
                             const authorized = await window.c4.authorizeController(message.nonce, message.proof);
                             if (dataConn !== conn) {
@@ -497,7 +514,7 @@ function initPeer(deviceId) {
                         return;
                     }
 
-                    if (message.type === "auth-complete" && authenticated) {
+                    if (message.type === "auth-complete" && conn === dataConn && authenticated) {
                         if (activeCall) {
                             return;
                         }
@@ -515,13 +532,13 @@ function initPeer(deviceId) {
                         return;
                     }
 
-                    if (message.type === "audio-settings" && authenticated &&
+                    if (message.type === "audio-settings" && conn === dataConn && authenticated &&
                         typeof message.enabled === "boolean") {
                         await setRemoteAudio(message.enabled, conn);
                         return;
                     }
 
-                    if (message.type === "resolution-settings" && authenticated) {
+                    if (message.type === "resolution-settings" && conn === dataConn && authenticated) {
                         await applyVideoResolution(message.resolution, conn);
                         return;
                     }
@@ -544,7 +561,7 @@ function initPeer(deviceId) {
                         return;
                     }
 
-                    if (message.type === "session-end" && authenticated) {
+                    if (message.type === "session-end" && conn === dataConn && authenticated) {
                         closeConnection();
                     }
 
@@ -559,10 +576,21 @@ function initPeer(deviceId) {
                 });
 
                 conn.on("close", () => {
-                    clearTimeout(authTimeout);
+                    if (authTimeout) {
+                        clearTimeout(authTimeout);
+                    }
+                    if (inputConn === conn) {
+                        inputConn = null;
+                        return;
+                    }
                     if (dataConn === conn) {
                         authenticated = false;
                         dataConn = null;
+                        const inputConnection = inputConn;
+                        inputConn = null;
+                        if (inputConnection) {
+                            inputConnection.close();
+                        }
                         stopVideoStats();
                         const call = activeCall;
                         activeCall = null;
@@ -580,11 +608,15 @@ function initPeer(deviceId) {
                     }
                 });
                 conn.on("error", error => {
-                    console.error("Data connection error:", error);
-                    if (dataConn === conn) {
+                    console.error(isInputConnection ? "Input data connection error:" : "Data connection error:", error);
+                    if (inputConn === conn) {
+                        inputConn = null;
+                    } else if (dataConn === conn) {
                         closeConnection();
                     }
-                    setStatus("connection error");
+                    if (!isInputConnection) {
+                        setStatus("connection error");
+                    }
                 });
             });
         }
