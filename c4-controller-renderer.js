@@ -29,6 +29,7 @@ let testModeResults = [];
 const video = document.getElementById("video");
 const audio = document.getElementById("remote-audio");
 const canvas = document.getElementById("canvas");
+const remoteCursorEl = document.getElementById("remote-cursor");
 const ctx = canvas.getContext("2d");
 const statusEl = document.getElementById("status");
 const accessCodeEl = document.getElementById("access-code");
@@ -73,6 +74,24 @@ ctx.imageSmoothingEnabled = false;
 
 function setStatus(message) {
     statusEl.textContent = message;
+}
+
+function updateRemoteCursor(message) {
+    if (!message.visible) {
+        remoteCursorEl.hidden = true;
+        return;
+    }
+    if (!Number.isFinite(message.x) || message.x < 0 || message.x > 1 ||
+        !Number.isFinite(message.y) || message.y < 0 || message.y > 1) {
+        return;
+    }
+    remoteCursorEl.style.left = `${message.x * 100}%`;
+    remoteCursorEl.style.top = `${message.y * 100}%`;
+    remoteCursorEl.hidden = false;
+}
+
+function hideRemoteCursor() {
+    remoteCursorEl.hidden = true;
 }
 
 function updateJitterBufferTarget() {
@@ -732,6 +751,7 @@ function closeConnection() {
     videoFrameTimeout = null;
     window.c4auth.clearKey();
     accessCodeEl.value = "";
+    hideRemoteCursor();
     teardownInputCapture();
     remoteVideoStats = null;
     previousInboundStats = null;
@@ -948,6 +968,12 @@ document.getElementById("connect-btn").addEventListener("click", () => {
             return;
         }
 
+        if (message.type === "cursor-position" && authenticated &&
+            typeof message.visible === "boolean") {
+            updateRemoteCursor(message);
+            return;
+        }
+
         if (message.type === "network-stats" && authenticated && message.stats &&
             typeof message.stats === "object") {
             const stats = message.stats;
@@ -1026,6 +1052,7 @@ document.getElementById("connect-btn").addEventListener("click", () => {
         if (dataConn !== connection) {
             return;
         }
+        hideRemoteCursor();
         closeInputConnection();
         clearTimeout(videoFrameTimeout);
         videoFrameTimeout = null;

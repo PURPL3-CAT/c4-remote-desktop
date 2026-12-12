@@ -1,14 +1,18 @@
-const { app, BrowserWindow, desktopCapturer, dialog, ipcMain } = require("electron");
+const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, screen } = require("electron");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const { pathToFileURL } = require("url");
 const credentials = require("./c4-identity");
+const { normalizeCursorPosition } = require("./c4-cursor");
 
 let mainWindow = null;
 let python = null;
 let shutdownInProgress = false;
 let screenCaptureApproved = false;
+let captureDisplayId = null;
+let cursorTrackingTimer = null;
+let cursorTrackingRendererId = null;
 const authorizedRenderers = new Set();
 const inputRates = new Map();
 let testModeActive = false;
@@ -41,6 +45,7 @@ async function getConfiguredCaptureSource() {
     if (!source) {
         throw new Error("The previously selected screen is unavailable; re-enable unattended sharing locally.");
     }
+    captureDisplayId = source.display_id || null;
     return source;
 }
 
@@ -56,9 +61,42 @@ function assertMainFrame(event) {
 function endRendererSession(senderId) {
     authorizedRenderers.delete(senderId);
     inputRates.delete(senderId);
+    if (cursorTrackingRendererId === senderId) {
+        stopCursorTracking();
+    }
     credentials.revokePendingChallenge(senderId);
 
     sendBridgeMessage({ kind: "session-end" });
+}
+
+function stopCursorTracking() {
+    clearInterval(cursorTrackingTimer);
+    cursorTrackingTimer = null;
+    cursorTrackingRendererId = null;
+}
+
+function getCaptureDisplayBounds() {
+    const displays = screen.getAllDisplays();
+    const display = captureDisplayId
+        ? displays.find(candidate => String(candidate.id) === captureDisplayId)
+        : screen.getPrimaryDisplay();
+    return display ? display.bounds : null;
+}
+
+function startCursorTracking(rendererId) {
+    stopCursorTracking();
+    cursorTrackingRendererId = rendererId;
+    cursorTrackingTimer = setInterval(() => {
+        if (!screenCaptureApproved || !authorizedRenderers.has(rendererId) ||
+            !mainWindow || mainWindow.isDestroyed()) {
+            stopCursorTracking();
+            return;
+        }
+
+        const bounds = getCaptureDisplayBounds();
+        const position = normalizeCursorPosition(screen.getCursorScreenPoint(), bounds);
+        mainWindow.webContents.send("c4-cursor-position", position);
+    }, 1000 / 30);
 }
 
 function sendBridgeMessage(message) {
@@ -203,8 +241,16 @@ function registerIpcHandlers() {
 
     ipcMain.handle("c4-get-capture-source", async event => {
         assertMainFrame(event);
-        const source = await getConfiguredCaptureSource();
-        return { id: source.id };
+        try {
+            const source = await getConfiguredCaptureSource();
+            const bounds = getCaptureDisplayBounds();
+            return { ok: true, id: source.id, bounds };
+        } catch (error) {
+            return {
+                ok: false,
+                error: error instanceof Error ? error.message : String(error)
+            };
+        }
     });
 
     ipcMain.handle("c4-screen-share-started", event => {
@@ -279,6 +325,7 @@ function registerIpcHandlers() {
         const authorized = credentials.verifyControllerProof(event.sender.id, args.nonce, args.proof);
         if (authorized) {
             authorizedRenderers.add(event.sender.id);
+            startCursorTracking(event.sender.id);
         }
         return authorized;
     });

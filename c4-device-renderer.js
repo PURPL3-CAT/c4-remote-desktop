@@ -2,6 +2,7 @@ let peer = null;
 let peerRecovery = null;
 let desktopStream = null;
 let captureSourceId = null;
+let captureSourceNeedsSelection = false;
 let dataConn = null;
 let inputConn = null;
 let activeCall = null;
@@ -146,10 +147,15 @@ function startFastPreview() {
 async function startScreenShare() {
     try {
         const source = await window.c4.getCaptureSource();
+        if (!source.ok) {
+            captureSourceNeedsSelection = true;
+            throw new Error(source.error);
+        }
         captureSourceId = source.id;
         desktopStream = await navigator.mediaDevices.getUserMedia({
             audio: false,
             video: {
+                cursor: "never",
                 mandatory: {
                     chromeMediaSource: "desktop",
                     chromeMediaSourceId: source.id,
@@ -179,6 +185,9 @@ async function startScreenShare() {
         captureSourceId = null;
         notifyScreenShareEnded();
         console.error("Screen sharing was not authorized:", error);
+        document.getElementById("screen-share-btn").textContent = captureSourceNeedsSelection
+            ? "Re-select shared screen"
+            : "Start screen sharing";
         setStatus(`Screen sharing failed: ${error.message}`);
     }
 }
@@ -677,10 +686,11 @@ document.getElementById("screen-share-btn").addEventListener("click", async even
     button.disabled = true;
     try {
         const settings = await window.c4.getCaptureSettings();
-        if (!settings.unattendedCapture) {
+        if (!settings.unattendedCapture || captureSourceNeedsSelection) {
             if (!await window.c4.enableUnattendedCapture()) {
                 return;
             }
+            captureSourceNeedsSelection = false;
         }
         button.textContent = "Start screen sharing";
         document.getElementById("disable-unattended-btn").hidden = false;
@@ -708,6 +718,26 @@ document.getElementById("disable-unattended-btn").addEventListener("click", asyn
 
 window.c4.onAccessCodeRotated(() => {
     closeConnection();
+});
+
+window.c4.onCursorPosition(position => {
+    if (!authenticated || !dataConn || !dataConn.open ||
+        !position || typeof position.visible !== "boolean" ||
+        (position.visible &&
+            (!Number.isFinite(position.x) || position.x < 0 || position.x > 1 ||
+                !Number.isFinite(position.y) || position.y < 0 || position.y > 1))) {
+        return;
+    }
+    try {
+        dataConn.send({
+            type: "cursor-position",
+            visible: position.visible,
+            x: position.visible ? position.x : null,
+            y: position.visible ? position.y : null
+        });
+    } catch (error) {
+        console.error("Could not forward remote cursor position:", error);
+    }
 });
 
 window.addEventListener("beforeunload", () => {
