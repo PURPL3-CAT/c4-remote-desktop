@@ -11,6 +11,8 @@ import pyautogui
 # SAFER DEFAULTS
 pydirectinput.PAUSE = 0
 pydirectinput.FAILSAFE = True
+pyautogui.PAUSE = 0
+pyautogui.FAILSAFE = False
 
 # DirectInput-safe keys (letters + digits)
 DIRECT_KEYS = {
@@ -166,9 +168,11 @@ def flush_mouse():
 
 def flush_wheel():
     delta = wheel_acc["delta"]
-    if delta:
-        pyautogui.scroll(delta)
-        wheel_acc["delta"] = 0
+    if abs(delta) >= 1:
+        amount = int(round(delta))
+        if amount:
+            pyautogui.scroll(amount)
+            wheel_acc["delta"] -= amount
     wheel_acc["last"] = time.perf_counter()
 
 
@@ -178,16 +182,15 @@ def wheel_delta_to_clicks(delta, delta_mode):
     d = max(-10_000.0, min(10_000.0, float(delta)))
 
     if delta_mode == 0:
-        clicks = d / 120.0
+        clicks = d / 120.0 * 3.0
     elif delta_mode == 1:
         clicks = d
     elif delta_mode == 2:
-        clicks = d * 10
+        clicks = d * 3.0
     else:
-        clicks = d / 120.0
+        clicks = d / 120.0 * 3.0
 
-    clicks = -clicks
-    return int(round(clicks * 3))
+    return -clicks
 
 
 def handle(e):

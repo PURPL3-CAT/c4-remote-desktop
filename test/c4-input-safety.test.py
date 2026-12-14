@@ -32,6 +32,8 @@ class FakePyAutoGUI(ModuleType):
     def __init__(self):
         super().__init__("pyautogui")
         self.calls = []
+        self.PAUSE = None
+        self.FAILSAFE = True
 
     def scroll(self, amount):
         self.calls.append(("scroll", amount))
@@ -58,6 +60,34 @@ class InputSafetyTests(unittest.TestCase):
         c4_input.mouse_acc["dx"] = 0
         c4_input.mouse_acc["dy"] = 0
         c4_input.wheel_acc["delta"] = 0
+
+    def test_wheel_handling_disables_pauses_and_preserves_interleaved_input(self):
+        self.assertEqual(fake_input.PAUSE, 0)
+        self.assertEqual(fake_pyautogui.PAUSE, 0)
+        self.assertFalse(fake_pyautogui.FAILSAFE)
+
+        c4_input.handle({
+            "kind": "keydown", "key": "a", "code": "KeyA",
+            "ctrl": False, "alt": False, "shift": False, "meta": False
+        })
+        c4_input.handle({"kind": "wheel", "delta": 120, "deltaMode": 0})
+        c4_input.handle({"kind": "mousedown", "button": 0})
+
+        self.assertIn(("keyDown", "a"), fake_input.calls)
+        self.assertIn(("mouseDown", "left"), fake_input.calls)
+        self.assertIn(("scroll", -3), fake_pyautogui.calls)
+
+    def test_wheel_delta_modes_are_normalized(self):
+        self.assertEqual(c4_input.wheel_delta_to_clicks(120, 0), -3)
+        self.assertEqual(c4_input.wheel_delta_to_clicks(2, 1), -2)
+        self.assertEqual(c4_input.wheel_delta_to_clicks(1, 2), -3)
+
+    def test_small_wheel_events_accumulate_instead_of_being_dropped(self):
+        c4_input.handle({"kind": "wheel", "delta": 40, "deltaMode": 0})
+        c4_input.handle({"kind": "wheel", "delta": 40, "deltaMode": 0})
+        c4_input.handle({"kind": "wheel", "delta": 40, "deltaMode": 0})
+
+        self.assertEqual(fake_pyautogui.calls, [("scroll", -1), ("scroll", -1), ("scroll", -1)])
 
     def test_session_end_releases_pressed_keys_and_buttons(self):
         c4_input.handle({
