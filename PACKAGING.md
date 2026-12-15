@@ -1,8 +1,11 @@
 # Building a Windows installer
 
 The current packaging target is Windows x64. The installer includes the Electron
-app and a PyInstaller-built input bridge, so friends do not need Node.js or
-Python installed.
+app, a PyInstaller-built input bridge, and a Windows Graphics Capture helper,
+so friends do not need Node.js or Python installed. The capture helper uses
+DXcam's WinRT backend and explicitly disables and verifies cursor capture before
+starting the WebRTC video stream. Cursor exclusion requires Windows 10 version
+2004 or later; unsupported hosts fail closed instead of streaming a cursor.
 
 ## Build
 

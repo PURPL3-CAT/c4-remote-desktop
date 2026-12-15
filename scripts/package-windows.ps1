@@ -26,6 +26,22 @@ try {
         throw "Packaging the Python input bridge failed."
     }
 
+    & $python -m PyInstaller `
+        --noconfirm `
+        --clean `
+        --onedir `
+        --collect-all dxcam `
+        --collect-all winrt `
+        --exclude-module comtypes.test `
+        --specpath (Join-Path $root "build\pyinstaller-capture") `
+        --name c4-capture `
+        --distpath (Join-Path $root "build\python") `
+        --workpath (Join-Path $root "build\pyinstaller-capture") `
+        (Join-Path $root "c4-capture.py")
+    if ($LASTEXITCODE -ne 0) {
+        throw "Packaging the native screen capture helper failed."
+    }
+
     & npx electron-builder --win nsis --x64
     if ($LASTEXITCODE -ne 0) {
         throw "Building the Windows installer failed."

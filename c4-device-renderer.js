@@ -3,6 +3,8 @@ let peerRecovery = null;
 let desktopStream = null;
 let captureSourceId = null;
 let captureSourceNeedsSelection = false;
+let latestNativeFrame = null;
+let nativeCaptureReady = null;
 let dataConn = null;
 let inputConn = null;
 let activeCall = null;
@@ -20,6 +22,7 @@ let resolutionUpdate = Promise.resolve();
 let authenticated = false;
 let remoteControlEnabled = true;
 let screenSharePending = false;
+let screenShareStarting = false;
 let accessCodeHideTimer = null;
 const VIDEO_RESOLUTIONS = {
     "1280x720": { width: 1280, height: 720 },
@@ -38,7 +41,7 @@ const deviceIdEl = document.getElementById("device-id");
 const accessCodeEl = document.getElementById("access-code");
 const revealCodeButton = document.getElementById("reveal-code-btn");
 
-ctx.imageSmoothingEnabled = false;
+ctx.imageSmoothingEnabled = true;
 
 function setStatus(message) {
     statusEl.textContent = message;
@@ -131,21 +134,84 @@ function notifyScreenShareEnded() {
     });
 }
 
-function startFastPreview() {
-    const render = () => {
-        if (video.readyState >= 2) {
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+function finishNativeCaptureReady(error) {
+    if (!nativeCaptureReady) {
+        return;
+    }
+    const ready = nativeCaptureReady;
+    nativeCaptureReady = null;
+    clearTimeout(ready.timeout);
+    if (error) {
+        ready.reject(error);
+    } else {
+        ready.resolve();
+    }
+}
+
+function waitForNativeCaptureFrame() {
+    return new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => {
+            finishNativeCaptureReady(new Error("Native capture did not provide a frame in time."));
+        }, 15_000);
+        nativeCaptureReady = { resolve, reject, timeout };
+    });
+}
+
+function drawLatestNativeFrame() {
+    if (!latestNativeFrame) {
+        return;
+    }
+    ctx.drawImage(latestNativeFrame, 0, 0, canvas.width, canvas.height);
+    const track = desktopStream && desktopStream.getVideoTracks()[0];
+    if (track && typeof track.requestFrame === "function") {
+        track.requestFrame();
+    }
+}
+
+function setCanvasResolution(resolutionName) {
+    const resolution = VIDEO_RESOLUTIONS[resolutionName];
+    if (!resolution) {
+        throw new Error("Requested video resolution is unavailable.");
+    }
+    if (canvas.width !== resolution.width || canvas.height !== resolution.height) {
+        canvas.width = resolution.width;
+        canvas.height = resolution.height;
+        ctx.imageSmoothingEnabled = true;
+    }
+    drawLatestNativeFrame();
+}
+
+async function handleNativeCaptureFrame(frame) {
+    let image;
+    try {
+        const bytes = frame.data instanceof Uint8Array
+            ? frame.data
+            : new Uint8Array(frame.data);
+        image = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
+        const previousFrame = latestNativeFrame;
+        latestNativeFrame = image;
+        image = null;
+        setCanvasResolution(sessionResolution);
+        if (previousFrame) {
+            previousFrame.close();
         }
-        if (video.requestVideoFrameCallback) {
-            video.requestVideoFrameCallback(render);
-        } else {
-            requestAnimationFrame(render);
+        finishNativeCaptureReady();
+    } catch (error) {
+        console.error("Could not decode a native screen frame:", error);
+        finishNativeCaptureReady(error);
+    } finally {
+        if (image) {
+            image.close();
         }
-    };
-    render();
+        window.c4.acknowledgeNativeCaptureFrame(frame.sequence);
+    }
 }
 
 async function startScreenShare() {
+    if (screenShareStarting || desktopStream) {
+        return;
+    }
+    screenShareStarting = true;
     try {
         const source = await window.c4.getCaptureSource();
         if (!source.ok) {
@@ -156,35 +222,29 @@ async function startScreenShare() {
         if (!await window.c4.notifyScreenShareStarted()) {
             throw new Error("Unattended screen sharing is not enabled.");
         }
-        desktopStream = await navigator.mediaDevices.getDisplayMedia({
-            audio: false,
-            video: {
-                cursor: "never",
-                width: { max: 3840 },
-                height: { max: 2160 },
-                frameRate: { max: 120 }
-            }
-        });
+        setCanvasResolution(sessionResolution);
+        desktopStream = canvas.captureStream(0);
         const videoTrack = desktopStream.getVideoTracks()[0];
-        if (!videoTrack) {
-            throw new Error("Screen capture did not provide a video track.");
+        if (!videoTrack || typeof videoTrack.requestFrame !== "function") {
+            throw new Error("Canvas frame capture is not supported by this runtime.");
         }
-        await videoTrack.applyConstraints({
-            cursor: { exact: "never" },
-            frameRate: window.c4VideoSettings.getFrameRateConstraint("auto")
-        });
         video.srcObject = desktopStream;
         video.muted = true;
-        startFastPreview();
-        desktopStream.getVideoTracks().forEach(track => {
-            track.addEventListener("ended", () => {
-                stopScreenShare();
-            });
-        });
+        const firstFrame = waitForNativeCaptureFrame();
+        await window.c4.startNativeCapture("auto");
+        await firstFrame;
         document.getElementById("screen-share-btn").textContent = "Stop screen sharing";
         document.getElementById("disable-unattended-btn").hidden = false;
         setStatus("screen sharing active; ready for remote connection");
     } catch (error) {
+        finishNativeCaptureReady(error);
+        if (desktopStream) {
+            desktopStream.getTracks().forEach(track => track.stop());
+            desktopStream = null;
+        }
+        video.srcObject = null;
+        latestNativeFrame?.close();
+        latestNativeFrame = null;
         captureSourceId = null;
         notifyScreenShareEnded();
         console.error("Screen sharing was not authorized:", error);
@@ -192,6 +252,8 @@ async function startScreenShare() {
             ? "Re-select shared screen"
             : "Start screen sharing";
         setStatus(`Screen sharing failed: ${error.message}`);
+    } finally {
+        screenShareStarting = false;
     }
 }
 
@@ -199,8 +261,13 @@ function stopScreenShare() {
     const stream = desktopStream;
     desktopStream = null;
     captureSourceId = null;
+    finishNativeCaptureReady(new Error("Screen sharing was stopped."));
     if (stream) {
         stream.getTracks().forEach(track => track.stop());
+    }
+    if (latestNativeFrame) {
+        latestNativeFrame.close();
+        latestNativeFrame = null;
     }
     authenticated = false;
     document.getElementById("screen-share-btn").textContent = "Start screen sharing";
@@ -298,20 +365,14 @@ async function setRemoteAudio(enabled, conn) {
 }
 
 async function applyVideoTrackConstraints(track) {
-    const resolution = VIDEO_RESOLUTIONS[sessionResolution];
-    await track.applyConstraints({
-        width: { max: resolution.width },
-        height: { max: resolution.height },
-        cursor: { exact: "never" },
-        frameRate: window.c4VideoSettings.getFrameRateConstraint(sessionFrameRate)
-    });
+    if (track.readyState !== "live") {
+        throw new Error("Screen video track is not live.");
+    }
+    setCanvasResolution(sessionResolution);
 }
 
-async function applyCaptureFrameRate(track, frameRate) {
-    await track.applyConstraints({
-        cursor: { exact: "never" },
-        frameRate: window.c4VideoSettings.getFrameRateConstraint(frameRate)
-    });
+async function applyCaptureFrameRate(frameRate) {
+    await window.c4.setNativeCaptureFrameRate(frameRate);
 }
 
 async function applySenderFrameRate(call, frameRate) {
@@ -337,9 +398,10 @@ async function startVideoCall(conn, resolutionName, codecPreference, requestedFr
         throw new Error("Screen video track is unavailable.");
     }
 
+    setCanvasResolution(sessionResolution);
     const videoTrack = sourceTrack.clone();
     try {
-        await applyCaptureFrameRate(sourceTrack, sessionFrameRate);
+        await applyCaptureFrameRate(sessionFrameRate);
         await applyVideoTrackConstraints(videoTrack);
         if (dataConn !== conn || !authenticated) {
             videoTrack.stop();
@@ -412,20 +474,13 @@ async function applyVideoFrameRate(frameRate, conn) {
     const normalizedFrameRate = window.c4VideoSettings.normalizeFrameRate(frameRate);
     const previousFrameRate = sessionFrameRate;
     sessionFrameRate = normalizedFrameRate;
-    if (!activeVideoTrack || !activeCall) {
-        return;
-    }
     const track = activeVideoTrack;
     const call = activeCall;
     const applyLatestFrameRate = async () => {
-        if (activeVideoTrack !== track || activeCall !== call) {
+        await applyCaptureFrameRate(sessionFrameRate);
+        if (!track || !call || activeVideoTrack !== track || activeCall !== call) {
             return;
         }
-        const sourceTrack = desktopStream && desktopStream.getVideoTracks()[0];
-        if (!sourceTrack) {
-            throw new Error("Screen capture track is unavailable.");
-        }
-        await applyCaptureFrameRate(sourceTrack, sessionFrameRate);
         await applyVideoTrackConstraints(track);
         await applySenderFrameRate(call, sessionFrameRate);
     };
@@ -436,11 +491,8 @@ async function applyVideoFrameRate(frameRate, conn) {
         console.error("Could not apply requested video frame rate:", error);
         sessionFrameRate = previousFrameRate;
         try {
-            const sourceTrack = desktopStream && desktopStream.getVideoTracks()[0];
-            if (sourceTrack) {
-                await applyCaptureFrameRate(sourceTrack, previousFrameRate);
-            }
-            if (activeVideoTrack === track && activeCall === call) {
+            await applyCaptureFrameRate(previousFrameRate);
+            if (track && call && activeVideoTrack === track && activeCall === call) {
                 await applyVideoTrackConstraints(track);
                 await applySenderFrameRate(call, previousFrameRate);
             }
@@ -792,6 +844,17 @@ document.getElementById("disable-unattended-btn").addEventListener("click", asyn
     } catch (error) {
         console.error("Could not disable unattended access:", error);
         setStatus("unattended access could not be disabled");
+    }
+});
+
+window.c4.onNativeCaptureFrame(handleNativeCaptureFrame);
+window.c4.onNativeCaptureError(message => {
+    const error = new Error(message);
+    if (nativeCaptureReady) {
+        finishNativeCaptureReady(error);
+    } else if (desktopStream) {
+        console.error("Native screen capture stopped:", message);
+        stopScreenShare();
     }
 });
 

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, desktopCapturer, dialog, ipcMain } = require("electron");
+const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, screen } = require("electron");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -7,6 +7,12 @@ const credentials = require("./c4-identity");
 
 let mainWindow = null;
 let python = null;
+let nativeCapture = null;
+let nativeCaptureBuffer = Buffer.alloc(0);
+let nativeCaptureFrameInFlight = null;
+let nativeCapturePendingFrame = null;
+let nativeCaptureFrameSequence = 0;
+let nativeCaptureErrorOutput = "";
 let shutdownInProgress = false;
 let screenCaptureApproved = false;
 const authorizedRenderers = new Set();
@@ -14,6 +20,9 @@ const inputRates = new Map();
 let testModeActive = false;
 let testModeStartTime = 0;
 const testModeLogPath = path.join(__dirname, "c4-lag-test.log");
+const CAPTURE_FRAME_HEADER_SIZE = 12;
+const MAX_CAPTURE_FRAME_BYTES = 64 * 1024 * 1024;
+const MAX_CAPTURE_DIMENSION = 8192;
 
 async function getConfiguredCaptureSource() {
     const settings = credentials.getCaptureSettings();
@@ -42,6 +51,121 @@ async function getConfiguredCaptureSource() {
         throw new Error("The previously selected screen is unavailable; re-enable unattended sharing locally.");
     }
     return source;
+}
+
+async function getConfiguredCaptureDisplay() {
+    const source = await getConfiguredCaptureSource();
+    const display = screen.getAllDisplays().find(candidate =>
+        String(candidate.id) === source.display_id
+    );
+    if (!display) {
+        throw new Error("The selected screen could not be matched to a display.");
+    }
+
+    const bounds = screen.dipToScreenRect(null, display.bounds);
+    if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
+        throw new Error("The selected screen has invalid physical bounds.");
+    }
+    return { source, bounds, display };
+}
+
+function resolveNativeCaptureFrameRate(value, displayFrequency) {
+    if (value === "auto") {
+        const frequency = Number.isFinite(displayFrequency) && displayFrequency > 0
+            ? displayFrequency
+            : 60;
+        return Math.max(1, Math.min(120, Math.round(frequency)));
+    }
+    const frameRate = Number(value);
+    if (![15, 24, 30, 60, 90, 120].includes(frameRate)) {
+        throw new Error("The requested frame rate is not supported.");
+    }
+    return frameRate;
+}
+
+function sendNativeCaptureFrame(frame) {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+        return;
+    }
+    if (nativeCaptureFrameInFlight !== null) {
+        nativeCapturePendingFrame = frame;
+        return;
+    }
+
+    const sequence = ++nativeCaptureFrameSequence;
+    nativeCaptureFrameInFlight = sequence;
+    mainWindow.webContents.send("c4-native-capture-frame", {
+        sequence,
+        width: frame.width,
+        height: frame.height,
+        data: frame.data
+    });
+}
+
+function sendNativeCaptureError(message) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("c4-native-capture-error", message);
+    }
+}
+
+function handleNativeCaptureOutput(chunk, child) {
+    if (nativeCapture !== child) {
+        return;
+    }
+    nativeCaptureBuffer = Buffer.concat([nativeCaptureBuffer, chunk]);
+    while (nativeCaptureBuffer.length >= CAPTURE_FRAME_HEADER_SIZE) {
+        const width = nativeCaptureBuffer.readUInt32LE(0);
+        const height = nativeCaptureBuffer.readUInt32LE(4);
+        const payloadLength = nativeCaptureBuffer.readUInt32LE(8);
+        if (width <= 0 ||
+            height <= 0 ||
+            width > MAX_CAPTURE_DIMENSION ||
+            height > MAX_CAPTURE_DIMENSION ||
+            payloadLength <= 0 ||
+            payloadLength > MAX_CAPTURE_FRAME_BYTES) {
+            console.error("[c4-capture] received an invalid frame header");
+            sendNativeCaptureError("Native capture returned an invalid frame.");
+            stopNativeCapture(true);
+            return;
+        }
+
+        const frameLength = CAPTURE_FRAME_HEADER_SIZE + payloadLength;
+        if (nativeCaptureBuffer.length < frameLength) {
+            return;
+        }
+        const frame = {
+            width,
+            height,
+            data: Buffer.from(nativeCaptureBuffer.subarray(CAPTURE_FRAME_HEADER_SIZE, frameLength))
+        };
+        nativeCaptureBuffer = nativeCaptureBuffer.subarray(frameLength);
+        sendNativeCaptureFrame(frame);
+    }
+}
+
+function stopNativeCapture(force = false) {
+    const child = nativeCapture;
+    nativeCapture = null;
+    nativeCaptureBuffer = Buffer.alloc(0);
+    nativeCaptureFrameInFlight = null;
+    nativeCapturePendingFrame = null;
+    nativeCaptureErrorOutput = "";
+    if (!child || child.exitCode !== null || child.signalCode !== null) {
+        return;
+    }
+
+    if (force) {
+        child.kill();
+        return;
+    }
+    if (child.stdin.writable) {
+        child.stdin.end();
+    }
+    setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) {
+            child.kill();
+        }
+    }, 1_500).unref();
 }
 
 function assertMainFrame(event) {
@@ -197,6 +321,7 @@ function registerIpcHandlers() {
         assertMainFrame(event);
         credentials.setCaptureSettings(false);
         screenCaptureApproved = false;
+        stopNativeCapture();
         endRendererSession(event.sender.id);
         return true;
     });
@@ -293,8 +418,116 @@ function registerIpcHandlers() {
     ipcMain.handle("c4-screen-share-ended", event => {
         assertMainFrame(event);
         screenCaptureApproved = false;
+        stopNativeCapture();
         endRendererSession(event.sender.id);
         return true;
+    });
+
+    ipcMain.handle("c4-start-native-capture", async (event, requestedFrameRate) => {
+        assertMainFrame(event);
+        if (!screenCaptureApproved || !credentials.getCaptureSettings().unattendedCapture) {
+            throw new Error("Screen sharing must be approved locally before capture can start.");
+        }
+        if (process.platform !== "win32") {
+            throw new Error("Native cursor-free capture is only available on Windows.");
+        }
+        if (nativeCapture) {
+            return true;
+        }
+
+        const { bounds, display } = await getConfiguredCaptureDisplay();
+        if (!screenCaptureApproved || !credentials.getCaptureSettings().unattendedCapture) {
+            throw new Error("Screen sharing was stopped before native capture could start.");
+        }
+        const frameRate = resolveNativeCaptureFrameRate(requestedFrameRate, display.displayFrequency);
+        const executable = app.isPackaged
+            ? path.join(process.resourcesPath, "c4-capture", "c4-capture.exe")
+            : (fs.existsSync(path.join(__dirname, ".venv", "Scripts", "python.exe"))
+                ? path.join(__dirname, ".venv", "Scripts", "python.exe")
+                : "python");
+        const args = app.isPackaged
+            ? ["--x", String(bounds.x), "--y", String(bounds.y),
+                "--width", String(bounds.width), "--height", String(bounds.height),
+                "--frame-rate", String(frameRate)]
+            : [path.join(__dirname, "c4-capture.py"),
+                "--x", String(bounds.x), "--y", String(bounds.y),
+                "--width", String(bounds.width), "--height", String(bounds.height),
+                "--frame-rate", String(frameRate)];
+        if (app.isPackaged && !fs.existsSync(executable)) {
+            throw new Error(`Packaged native capture helper is missing: ${executable}`);
+        }
+
+        const child = spawn(executable, args, {
+            stdio: ["pipe", "pipe", "pipe"],
+            windowsHide: true
+        });
+        nativeCapture = child;
+        nativeCaptureBuffer = Buffer.alloc(0);
+        nativeCaptureErrorOutput = "";
+        child.stdout.on("data", data => handleNativeCaptureOutput(data, child));
+        child.stderr.on("data", data => {
+            const text = data.toString();
+            nativeCaptureErrorOutput = (nativeCaptureErrorOutput + text).slice(-4096);
+            console.error("[c4-capture]", text.trim());
+        });
+        child.on("error", error => {
+            console.error("[c4-capture] failed to start:", error);
+            if (nativeCapture === child) {
+                stopNativeCapture(true);
+            }
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                sendNativeCaptureError(error.message);
+            }
+        });
+        child.on("exit", (code, signal) => {
+            if (nativeCapture === child) {
+                nativeCapture = null;
+                nativeCaptureBuffer = Buffer.alloc(0);
+                nativeCaptureFrameInFlight = null;
+                nativeCapturePendingFrame = null;
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    const detail = nativeCaptureErrorOutput.trim();
+                    sendNativeCaptureError(detail || (code === 0
+                        ? "Native capture helper stopped unexpectedly."
+                        : `Native capture helper exited (${signal || code}).`));
+                }
+                nativeCaptureErrorOutput = "";
+            }
+        });
+
+        return new Promise((resolve, reject) => {
+            child.once("spawn", () => resolve(true));
+            child.once("error", error => {
+                reject(new Error(`Could not start native screen capture: ${error.message}`));
+            });
+        });
+    });
+
+    ipcMain.handle("c4-set-native-capture-frame-rate", async (event, requestedFrameRate) => {
+        assertMainFrame(event);
+        if (!screenCaptureApproved || !nativeCapture || !nativeCapture.stdin.writable) {
+            throw new Error("Native screen capture is not running.");
+        }
+        const { display } = await getConfiguredCaptureDisplay();
+        const frameRate = resolveNativeCaptureFrameRate(requestedFrameRate, display.displayFrequency);
+        nativeCapture.stdin.write(JSON.stringify({ type: "frame-rate", value: frameRate }) + "\n");
+        return true;
+    });
+
+    ipcMain.on("c4-native-capture-frame-ack", (event, sequence) => {
+        if (!mainWindow ||
+            event.sender !== mainWindow.webContents ||
+            !Number.isSafeInteger(sequence) ||
+            sequence !== nativeCaptureFrameInFlight ||
+            event.senderFrame !== mainWindow.webContents.mainFrame) {
+            return;
+        }
+        nativeCaptureFrameInFlight = null;
+        if (nativeCapturePendingFrame) {
+            const frame = nativeCapturePendingFrame;
+            nativeCapturePendingFrame = null;
+            sendNativeCaptureFrame(frame);
+        }
     });
 
     ipcMain.handle("c4-start-input", event => {
@@ -459,16 +692,19 @@ async function createWindow() {
     win.webContents.on("did-start-navigation", (_event, _url, _isInPlace, isMainFrame) => {
         if (isMainFrame) {
             screenCaptureApproved = false;
+            stopNativeCapture(true);
             endRendererSession(win.webContents.id);
         }
     });
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.webContents.on("render-process-gone", () => {
         screenCaptureApproved = false;
+        stopNativeCapture(true);
         endRendererSession(win.webContents.id);
     });
     win.on("closed", () => {
         screenCaptureApproved = false;
+        stopNativeCapture(true);
         endRendererSession(win.webContents.id);
         if (mainWindow === win) {
             mainWindow = null;
@@ -496,6 +732,7 @@ app.on("window-all-closed", () => {
 
 app.on("before-quit", event => {
     screenCaptureApproved = false;
+    stopNativeCapture(true);
     if (python && !shutdownInProgress) {
         shutdownInProgress = true;
         event.preventDefault();

@@ -13,8 +13,8 @@
     <style>
         body { font-family: sans-serif; margin: 20px; background: #050608; color: #d8e8ff; }
         h2, h3 { margin: 0 0 10px; }
-        video { display: none; }
-        canvas { width: 100%; height: auto; border: 1px solid #333; margin-top: 10px; background: #000; }
+        video { display: block; width: 100%; height: auto; border: 1px solid #333; margin-top: 10px; background: #000; }
+        canvas { display: none; }
         input[type="text"], input[type="password"] {
             width: min(500px, 90%); padding: 6px 8px; background: #050608;
             border: 1px solid #222; border-radius: 4px; color: #d8e8ff;
@@ -45,6 +45,6 @@
     <button id="panic-btn">Disable remote control</button>
     <h3>Video Preview</h3>
     <video id="video" autoplay playsinline></video>
-    <canvas id="canvas" width="1280" height="720"></canvas>
+    <canvas id="canvas" width="1280" height="720" hidden></canvas>
 </body>
 </html>

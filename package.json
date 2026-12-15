@@ -41,6 +41,10 @@
       {
         "from": "build/python/c4-input",
         "to": "c4-input"
+      },
+      {
+        "from": "build/python/c4-capture",
+        "to": "c4-capture"
       }
     ],
     "win": {

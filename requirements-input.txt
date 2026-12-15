@@ -1,7 +1,20 @@
 altgraph==0.17.5
+comtypes==1.4.15
+dxcam==0.3.0
 MouseInfo==0.1.3
+numpy==2.5.5
 packaging==26.3
 pefile==2023.2.7
+Pillow==13.0.0
+winrt-runtime==3.2.1
+winrt-Windows.Foundation==3.2.1
+winrt-Windows.Foundation.Collections==3.2.1
+winrt-Windows.Graphics==3.2.1
+winrt-Windows.Graphics.Capture==3.2.1
+winrt-Windows.Graphics.Capture.Interop==3.2.1
+winrt-Windows.Graphics.DirectX==3.2.1
+winrt-Windows.Graphics.DirectX.Direct3D11==3.2.1
+winrt-Windows.Graphics.DirectX.Direct3D11.Interop==3.2.1
 PyAutoGUI==0.9.54
 PyDirectInput==1.0.4
 PyGetWindow==0.0.9
@@ -14,3 +27,4 @@ PyScreeze==1.0.1
 pytweening==1.2.0
 pywin32-ctypes==0.2.3
 setuptools==84.2.0
+typing_extensions==4.16.0

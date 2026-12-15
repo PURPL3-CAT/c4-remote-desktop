@@ -22,6 +22,25 @@ contextBridge.exposeInMainWorld("c4", {
     notifyScreenShareStarted() {
         return ipcRenderer.invoke("c4-screen-share-started");
     },
+    startNativeCapture(frameRate) {
+        return ipcRenderer.invoke("c4-start-native-capture", frameRate);
+    },
+    setNativeCaptureFrameRate(frameRate) {
+        return ipcRenderer.invoke("c4-set-native-capture-frame-rate", frameRate);
+    },
+    acknowledgeNativeCaptureFrame(sequence) {
+        ipcRenderer.send("c4-native-capture-frame-ack", sequence);
+    },
+    onNativeCaptureFrame(callback) {
+        const listener = (_event, frame) => callback(frame);
+        ipcRenderer.on("c4-native-capture-frame", listener);
+        return () => ipcRenderer.removeListener("c4-native-capture-frame", listener);
+    },
+    onNativeCaptureError(callback) {
+        const listener = (_event, message) => callback(message);
+        ipcRenderer.on("c4-native-capture-error", listener);
+        return () => ipcRenderer.removeListener("c4-native-capture-error", listener);
+    },
     getAccessCode() {
         return ipcRenderer.invoke("c4-get-access-code");
     },
