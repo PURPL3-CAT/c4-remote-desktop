@@ -158,11 +158,12 @@ def resolve_key(code, key):
 
 
 def flush_mouse():
-    dx = mouse_acc["dx"]
-    dy = mouse_acc["dy"]
+    dx = int(mouse_acc["dx"])
+    dy = int(mouse_acc["dy"])
     if dx or dy:
-        pydirectinput.moveRel(int(dx), int(dy))
-        mouse_acc["dx"] = mouse_acc["dy"] = 0
+        pydirectinput.moveRel(dx, dy, relative=True)
+        mouse_acc["dx"] -= dx
+        mouse_acc["dy"] -= dy
     mouse_acc["last"] = time.perf_counter()
 
 
@@ -218,8 +219,8 @@ def handle(e):
         if (isinstance(dx, bool) or not isinstance(dx, (int, float)) or not math.isfinite(dx) or
                 isinstance(dy, bool) or not isinstance(dy, (int, float)) or not math.isfinite(dy)):
             return
-        mouse_acc["dx"] = max(-10_000, min(10_000, mouse_acc["dx"] + int(max(-10_000, min(10_000, dx)))))
-        mouse_acc["dy"] = max(-10_000, min(10_000, mouse_acc["dy"] + int(max(-10_000, min(10_000, dy)))))
+        mouse_acc["dx"] = max(-10_000, min(10_000, mouse_acc["dx"] + max(-10_000, min(10_000, dx))))
+        mouse_acc["dy"] = max(-10_000, min(10_000, mouse_acc["dy"] + max(-10_000, min(10_000, dy))))
         flush_mouse()
         return
 

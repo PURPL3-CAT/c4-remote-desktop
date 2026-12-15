@@ -24,8 +24,8 @@ class FakeInput(ModuleType):
     def mouseUp(self, button):
         self.calls.append(("mouseUp", button))
 
-    def moveRel(self, dx, dy):
-        self.calls.append(("moveRel", dx, dy))
+    def moveRel(self, dx, dy, relative=False):
+        self.calls.append(("moveRel", dx, dy, relative))
 
 
 class FakePyAutoGUI(ModuleType):
@@ -110,6 +110,26 @@ class InputSafetyTests(unittest.TestCase):
             "dx": float("inf"), "dy": 0
         })
         self.assertEqual(fake_input.calls, [])
+
+    def test_mouse_moves_use_relative_injection(self):
+        c4_input.handle({
+            "kind": "mousemove", "relative": True, "dx": 4, "dy": -3
+        })
+
+        self.assertEqual(fake_input.calls, [("moveRel", 4, -3, True)])
+
+    def test_fractional_mouse_moves_accumulate_until_a_pixel_is_available(self):
+        for _ in range(3):
+            c4_input.handle({
+                "kind": "mousemove", "relative": True, "dx": 0.25, "dy": 0
+            })
+
+        self.assertEqual(fake_input.calls, [])
+        c4_input.handle({
+            "kind": "mousemove", "relative": True, "dx": 0.25, "dy": 0
+        })
+
+        self.assertEqual(fake_input.calls, [("moveRel", 1, 0, True)])
 
     def test_input_events_are_not_written_to_a_log(self):
         log_path = module_path.parent / "c4-latest.log"
