@@ -799,26 +799,6 @@ window.c4.onAccessCodeRotated(() => {
     closeConnection();
 });
 
-window.c4.onCursorPosition(position => {
-    if (!authenticated || !dataConn || !dataConn.open ||
-        !position || typeof position.visible !== "boolean" ||
-        (position.visible &&
-            (!Number.isFinite(position.x) || position.x < 0 || position.x > 1 ||
-                !Number.isFinite(position.y) || position.y < 0 || position.y > 1))) {
-        return;
-    }
-    try {
-        dataConn.send({
-            type: "cursor-position",
-            visible: position.visible,
-            x: position.visible ? position.x : null,
-            y: position.visible ? position.y : null
-        });
-    } catch (error) {
-        console.error("Could not forward remote cursor position:", error);
-    }
-});
-
 window.addEventListener("beforeunload", () => {
     peerRecovery.stop();
     window.c4.endSession();

@@ -51,11 +51,6 @@ contextBridge.exposeInMainWorld("c4", {
         ipcRenderer.on("c4-access-code-rotated", listener);
         return () => ipcRenderer.removeListener("c4-access-code-rotated", listener);
     },
-    onCursorPosition(callback) {
-        const listener = (_event, position) => callback(position);
-        ipcRenderer.on("c4-cursor-position", listener);
-        return () => ipcRenderer.removeListener("c4-cursor-position", listener);
-    },
     startLagTest() {
         return ipcRenderer.invoke("c4-test-mode-start");
     },
