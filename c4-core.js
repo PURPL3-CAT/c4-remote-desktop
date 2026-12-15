@@ -13,6 +13,7 @@ let nativeCaptureFrameInFlight = null;
 let nativeCapturePendingFrame = null;
 let nativeCaptureFrameSequence = 0;
 let nativeCaptureErrorOutput = "";
+let nativeCaptureStderrBuffer = "";
 let shutdownInProgress = false;
 let screenCaptureApproved = false;
 const authorizedRenderers = new Set();
@@ -108,6 +109,50 @@ function sendNativeCaptureError(message) {
     }
 }
 
+function sendNativeCaptureCursor(position) {
+    if (!screenCaptureApproved ||
+        !mainWindow ||
+        mainWindow.isDestroyed() ||
+        !position ||
+        typeof position.visible !== "boolean" ||
+        (position.visible &&
+            (!Number.isFinite(position.x) || position.x < 0 || position.x >= 1 ||
+                !Number.isFinite(position.y) || position.y < 0 || position.y >= 1))) {
+        return;
+    }
+    mainWindow.webContents.send("c4-native-capture-cursor", position);
+}
+
+function handleNativeCaptureStderrLine(line, child) {
+    if (nativeCapture !== child || !line) {
+        return;
+    }
+    if (line.startsWith("C4_CURSOR ")) {
+        try {
+            sendNativeCaptureCursor(JSON.parse(line.slice("C4_CURSOR ".length)));
+        } catch (error) {
+            console.error("[c4-capture] invalid cursor telemetry:", error);
+        }
+        return;
+    }
+    nativeCaptureErrorOutput = (nativeCaptureErrorOutput + line + "\n").slice(-4096);
+    console.error("[c4-capture]", line);
+}
+
+function handleNativeCaptureStderr(chunk, child) {
+    if (nativeCapture !== child) {
+        return;
+    }
+    const lines = (nativeCaptureStderrBuffer + chunk.toString("utf8")).split(/\r?\n/);
+    nativeCaptureStderrBuffer = lines.pop() || "";
+    for (const line of lines) {
+        handleNativeCaptureStderrLine(line, child);
+    }
+    if (nativeCaptureStderrBuffer.length > 4096) {
+        nativeCaptureStderrBuffer = nativeCaptureStderrBuffer.slice(-4096);
+    }
+}
+
 function handleNativeCaptureOutput(chunk, child) {
     if (nativeCapture !== child) {
         return;
@@ -150,6 +195,7 @@ function stopNativeCapture(force = false) {
     nativeCaptureFrameInFlight = null;
     nativeCapturePendingFrame = null;
     nativeCaptureErrorOutput = "";
+    nativeCaptureStderrBuffer = "";
     if (!child || child.exitCode !== null || child.signalCode !== null) {
         return;
     }
@@ -464,12 +510,9 @@ function registerIpcHandlers() {
         nativeCapture = child;
         nativeCaptureBuffer = Buffer.alloc(0);
         nativeCaptureErrorOutput = "";
+        nativeCaptureStderrBuffer = "";
         child.stdout.on("data", data => handleNativeCaptureOutput(data, child));
-        child.stderr.on("data", data => {
-            const text = data.toString();
-            nativeCaptureErrorOutput = (nativeCaptureErrorOutput + text).slice(-4096);
-            console.error("[c4-capture]", text.trim());
-        });
+        child.stderr.on("data", data => handleNativeCaptureStderr(data, child));
         child.on("error", error => {
             console.error("[c4-capture] failed to start:", error);
             if (nativeCapture === child) {
@@ -481,10 +524,14 @@ function registerIpcHandlers() {
         });
         child.on("exit", (code, signal) => {
             if (nativeCapture === child) {
+                if (nativeCaptureStderrBuffer) {
+                    handleNativeCaptureStderrLine(nativeCaptureStderrBuffer.trim(), child);
+                }
                 nativeCapture = null;
                 nativeCaptureBuffer = Buffer.alloc(0);
                 nativeCaptureFrameInFlight = null;
                 nativeCapturePendingFrame = null;
+                nativeCaptureStderrBuffer = "";
                 if (mainWindow && !mainWindow.isDestroyed()) {
                     const detail = nativeCaptureErrorOutput.trim();
                     sendNativeCaptureError(detail || (code === 0

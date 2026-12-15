@@ -41,6 +41,11 @@ contextBridge.exposeInMainWorld("c4", {
         ipcRenderer.on("c4-native-capture-error", listener);
         return () => ipcRenderer.removeListener("c4-native-capture-error", listener);
     },
+    onNativeCaptureCursor(callback) {
+        const listener = (_event, position) => callback(position);
+        ipcRenderer.on("c4-native-capture-cursor", listener);
+        return () => ipcRenderer.removeListener("c4-native-capture-cursor", listener);
+    },
     getAccessCode() {
         return ipcRenderer.invoke("c4-get-access-code");
     },

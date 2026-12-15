@@ -72,6 +72,37 @@ class CaptureTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "confirm cursor exclusion"):
                 c4_capture.create_cursor_free_camera(FakeDxcam, 0, 0)
 
+    def test_normalizes_visible_cursor_to_selected_monitor(self):
+        bounds = (1920, 0, 3840, 1080)
+        position = c4_capture.normalize_cursor_position((2880, 540), bounds)
+
+        self.assertEqual(position, {"visible": True, "x": 0.5, "y": 0.5})
+
+    def test_hides_cursor_when_windows_hides_it_or_it_is_outside_monitor(self):
+        bounds = (1920, 0, 3840, 1080)
+
+        self.assertEqual(
+            c4_capture.normalize_cursor_position((2000, 100), bounds, visible=False),
+            {"visible": False}
+        )
+        self.assertEqual(
+            c4_capture.normalize_cursor_position((3840, 100), bounds),
+            {"visible": False}
+        )
+
+    def test_reads_windows_cursor_visibility_and_position(self):
+        def get_cursor_info(cursor_info_pointer):
+            cursor_info = cursor_info_pointer._obj
+            cursor_info.flags = c4_capture.CURSOR_SHOWING
+            cursor_info.ptScreenPos.x = 250
+            cursor_info.ptScreenPos.y = 125
+            return True
+
+        self.assertEqual(
+            c4_capture.read_cursor_position(get_cursor_info, (100, 25, 300, 225)),
+            {"visible": True, "x": 0.75, "y": 0.5}
+        )
+
     def test_rejects_unsupported_or_boolean_frame_rates(self):
         for value in (True, "0", "121", "not-a-rate"):
             with self.subTest(value=value):

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import ctypes
 import io
 import json
 import os
@@ -10,6 +11,21 @@ import time
 
 
 MAX_FRAME_BYTES = 64 * 1024 * 1024
+CURSOR_SHOWING = 0x00000001
+CURSOR_POLL_INTERVAL = 1.0 / 30
+
+
+class CursorPoint(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+class CursorInfo(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", ctypes.c_uint),
+        ("flags", ctypes.c_uint),
+        ("hCursor", ctypes.c_void_p),
+        ("ptScreenPos", CursorPoint)
+    ]
 
 
 def parse_bounds(args):
@@ -87,6 +103,43 @@ def create_cursor_free_camera(dxcam_module, device_index, output_index):
     return camera
 
 
+def create_cursor_info_reader(user32):
+    get_cursor_info = user32.GetCursorInfo
+    get_cursor_info.argtypes = [ctypes.POINTER(CursorInfo)]
+    get_cursor_info.restype = ctypes.c_int
+    return get_cursor_info
+
+
+def normalize_cursor_position(point, bounds, visible=True):
+    if not visible or point is None or bounds is None:
+        return {"visible": False}
+    x = point[0] - bounds[0]
+    y = point[1] - bounds[1]
+    width = bounds[2] - bounds[0]
+    height = bounds[3] - bounds[1]
+    if width <= 0 or height <= 0 or x < 0 or y < 0 or x >= width or y >= height:
+        return {"visible": False}
+    return {"visible": True, "x": x / width, "y": y / height}
+
+
+def read_cursor_position(get_cursor_info, bounds):
+    cursor_info = CursorInfo()
+    cursor_info.cbSize = ctypes.sizeof(CursorInfo)
+    if not get_cursor_info(ctypes.byref(cursor_info)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    position = (cursor_info.ptScreenPos.x, cursor_info.ptScreenPos.y)
+    return normalize_cursor_position(
+        position,
+        bounds,
+        visible=bool(cursor_info.flags & CURSOR_SHOWING)
+    )
+
+
+def write_cursor_position(stderr, position):
+    stderr.write("C4_CURSOR " + json.dumps(position, separators=(",", ":")) + "\n")
+    stderr.flush()
+
+
 def write_frame(stdout, width, height, payload):
     stdout.write(struct.pack("<III", width, height, len(payload)))
     stdout.write(payload)
@@ -110,6 +163,8 @@ def main():
 
         device_index, output_index = find_output(dxcam.__factory.outputs, bounds)
         camera = create_cursor_free_camera(dxcam, device_index, output_index)
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        get_cursor_info = create_cursor_info_reader(user32)
         state = {"frame_rate": frame_rate}
         stop_event = threading.Event()
         command_thread = threading.Thread(
@@ -120,6 +175,8 @@ def main():
         command_thread.start()
         camera.start(target_fps=120, video_mode=True)
         next_frame_at = 0.0
+        next_cursor_at = 0.0
+        last_cursor_position = None
         last_timestamp = None
         while not stop_event.is_set():
             captured = camera.get_latest_frame(with_timestamp=True)
@@ -127,11 +184,18 @@ def main():
                 time.sleep(0.001)
                 continue
             frame, timestamp = captured
+            now = time.perf_counter()
+            if now >= next_cursor_at:
+                cursor_position = read_cursor_position(get_cursor_info, bounds)
+                if cursor_position != last_cursor_position:
+                    write_cursor_position(sys.stderr, cursor_position)
+                    last_cursor_position = cursor_position
+                next_cursor_at = now + CURSOR_POLL_INTERVAL
+
             if frame is None or timestamp == last_timestamp:
                 time.sleep(0.001)
                 continue
 
-            now = time.perf_counter()
             interval = 1.0 / state["frame_rate"]
             if now < next_frame_at:
                 time.sleep(min(next_frame_at - now, 0.002))

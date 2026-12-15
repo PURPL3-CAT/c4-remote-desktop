@@ -29,6 +29,8 @@ let testModeResults = [];
 const video = document.getElementById("video");
 const audio = document.getElementById("remote-audio");
 const canvas = document.getElementById("canvas");
+const screen = document.getElementById("screen");
+const remoteCursor = document.getElementById("remote-cursor");
 const ctx = canvas.getContext("2d");
 const statusEl = document.getElementById("status");
 const accessCodeEl = document.getElementById("access-code");
@@ -75,6 +77,22 @@ ctx.imageSmoothingEnabled = false;
 
 function setStatus(message) {
     statusEl.textContent = message;
+}
+
+function hideRemoteCursor() {
+    remoteCursor.hidden = true;
+}
+
+function updateRemoteCursor(message) {
+    if (!authenticated || !message || message.visible !== true ||
+        !Number.isFinite(message.x) || message.x < 0 || message.x >= 1 ||
+        !Number.isFinite(message.y) || message.y < 0 || message.y >= 1) {
+        hideRemoteCursor();
+        return;
+    }
+    remoteCursor.style.left = `${message.x * 100}%`;
+    remoteCursor.style.top = `${message.y * 100}%`;
+    remoteCursor.hidden = false;
 }
 
 function updateJitterBufferTarget() {
@@ -728,6 +746,7 @@ function closeInputConnection() {
 
 function closeConnection() {
     authenticated = false;
+    hideRemoteCursor();
     authAttempted = false;
     sessionCode = null;
     sessionNonce = null;
@@ -952,6 +971,11 @@ document.getElementById("connect-btn").addEventListener("click", () => {
             return;
         }
 
+        if (message.type === "cursor-position") {
+            updateRemoteCursor(message);
+            return;
+        }
+
         if (message.type === "network-stats" && authenticated && message.stats &&
             typeof message.stats === "object") {
             const stats = message.stats;
@@ -995,6 +1019,7 @@ document.getElementById("connect-btn").addEventListener("click", () => {
 
         if (message.type === "auth-ok" && !authenticated) {
             authenticated = true;
+            hideRemoteCursor();
             nextInputSequence = 0;
             inputQueue = Promise.resolve();
             sessionCodecPreference = settings.codec;
@@ -1044,6 +1069,7 @@ document.getElementById("connect-btn").addEventListener("click", () => {
 
     connection.on("close", () => {
         connectionCode = null;
+        hideRemoteCursor();
         if (dataConn !== connection) {
             return;
         }
@@ -1147,7 +1173,7 @@ jitterBufferTargetEl.addEventListener("input", () => {
 });
 
 document.getElementById("fullscreen-btn").addEventListener("click", () => {
-    canvas.requestFullscreen().catch(error => console.error("Fullscreen failed:", error));
+    screen.requestFullscreen().catch(error => console.error("Fullscreen failed:", error));
 });
 
 document.getElementById("release-btn").addEventListener("click", () => {

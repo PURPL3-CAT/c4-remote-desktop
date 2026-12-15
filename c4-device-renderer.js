@@ -4,6 +4,7 @@ let desktopStream = null;
 let captureSourceId = null;
 let captureSourceNeedsSelection = false;
 let latestNativeFrame = null;
+let latestCursorPosition = { visible: false };
 let nativeCaptureReady = null;
 let dataConn = null;
 let inputConn = null;
@@ -45,6 +46,21 @@ ctx.imageSmoothingEnabled = true;
 
 function setStatus(message) {
     statusEl.textContent = message;
+}
+
+function sendCursorPosition(position = latestCursorPosition, conn = dataConn) {
+    if (!authenticated || !conn || conn !== dataConn || !conn.open ||
+        !position || typeof position.visible !== "boolean") {
+        return;
+    }
+    if (position.visible &&
+        (!Number.isFinite(position.x) || position.x < 0 || position.x >= 1 ||
+            !Number.isFinite(position.y) || position.y < 0 || position.y >= 1)) {
+        return;
+    }
+    conn.send(position.visible
+        ? { type: "cursor-position", visible: true, x: position.x, y: position.y }
+        : { type: "cursor-position", visible: false });
 }
 
 function stopVideoStats() {
@@ -258,6 +274,7 @@ async function startScreenShare() {
 }
 
 function stopScreenShare() {
+    sendCursorPosition({ visible: false });
     const stream = desktopStream;
     desktopStream = null;
     captureSourceId = null;
@@ -636,6 +653,7 @@ function initPeer(deviceId) {
                             clearTimeout(authTimeout);
                             await window.c4.startInputBridge();
                             conn.send({ type: "auth-ok" });
+                            sendCursorPosition(latestCursorPosition, conn);
                             setStatus("authenticated; remote control active");
                         } catch (error) {
                             console.error("Controller authentication failed:", error);
@@ -848,6 +866,18 @@ document.getElementById("disable-unattended-btn").addEventListener("click", asyn
 });
 
 window.c4.onNativeCaptureFrame(handleNativeCaptureFrame);
+window.c4.onNativeCaptureCursor(position => {
+    if (!position || typeof position.visible !== "boolean" ||
+        (position.visible &&
+            (!Number.isFinite(position.x) || position.x < 0 || position.x >= 1 ||
+                !Number.isFinite(position.y) || position.y < 0 || position.y >= 1))) {
+        return;
+    }
+    latestCursorPosition = position.visible
+        ? { visible: true, x: position.x, y: position.y }
+        : { visible: false };
+    sendCursorPosition();
+});
 window.c4.onNativeCaptureError(message => {
     const error = new Error(message);
     if (nativeCaptureReady) {
