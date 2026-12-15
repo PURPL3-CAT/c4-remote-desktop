@@ -7,6 +7,7 @@
     <title>c4 Remote Controller</title>
     <script src="./node_modules/peerjs/dist/peerjs.min.js" defer></script>
     <script src="./c4-video-codecs.js" defer></script>
+    <script src="./c4-video-settings.js" defer></script>
     <script src="./c4-peer-recovery.js" defer></script>
     <script src="./c4-auth-controller.js" defer></script>
     <script src="./c4-controller-vault.js" defer></script>
@@ -91,6 +92,19 @@
                 <option value="3840x2160">3840 × 2160 (4K)</option>
             </select>
         </label>
+        <label for="stream-frame-rate">
+            <span>Frame rate</span>
+            <select id="stream-frame-rate">
+                <option value="auto">Auto</option>
+                <option value="15">15 fps</option>
+                <option value="24">24 fps</option>
+                <option value="30">30 fps</option>
+                <option value="60">60 fps</option>
+                <option value="90">90 fps</option>
+                <option value="120">120 fps</option>
+            </select>
+        </label>
+        <p>Specific rates prioritize frame rate over resolution when WebRTC adapts. The display, device, and network can still limit the actual rate.</p>
         <label for="video-codec">
             <span>Requested video codec</span>
             <select id="video-codec">

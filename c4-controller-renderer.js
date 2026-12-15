@@ -44,6 +44,7 @@ const mouseSpeedValueEl = document.getElementById("mouse-speed-value");
 const scrollSpeedEl = document.getElementById("scroll-speed");
 const scrollSpeedValueEl = document.getElementById("scroll-speed-value");
 const resolutionEl = document.getElementById("stream-resolution");
+const frameRateEl = document.getElementById("stream-frame-rate");
 const codecEl = document.getElementById("video-codec");
 const jitterBufferTargetEl = document.getElementById("jitter-buffer-target");
 const jitterBufferTargetValueEl = document.getElementById("jitter-buffer-target-value");
@@ -59,6 +60,7 @@ const DEFAULT_SETTINGS = {
     mouseSpeed: 1,
     scrollMultiplier: 1,
     resolution: "1280x720",
+    frameRate: "auto",
     codec: "h264",
     jitterBufferTargetMs: 0
 };
@@ -535,6 +537,7 @@ function loadSettings() {
                 ? stored.scrollMultiplier
                 : DEFAULT_SETTINGS.scrollMultiplier,
             resolution: RESOLUTIONS.has(stored.resolution) ? stored.resolution : DEFAULT_SETTINGS.resolution,
+            frameRate: window.c4VideoSettings.normalizeFrameRate(stored.frameRate),
             codec: VIDEO_CODECS.has(stored.codec) ? stored.codec : DEFAULT_SETTINGS.codec,
             jitterBufferTargetMs: Number.isInteger(stored.jitterBufferTargetMs) &&
                 stored.jitterBufferTargetMs >= 0 && stored.jitterBufferTargetMs <= 500
@@ -551,6 +554,7 @@ function loadSettings() {
     scrollSpeedEl.value = String(settings.scrollMultiplier);
     scrollSpeedValueEl.value = `${settings.scrollMultiplier}×`;
     resolutionEl.value = settings.resolution;
+    frameRateEl.value = String(settings.frameRate);
     codecEl.value = settings.codec;
     jitterBufferTargetEl.value = String(settings.jitterBufferTargetMs);
     updateJitterBufferTarget();
@@ -1025,6 +1029,7 @@ document.getElementById("connect-btn").addEventListener("click", () => {
                 type: "auth-complete",
                 audio: settings.audio,
                 resolution: settings.resolution,
+                frameRate: settings.frameRate,
                 codec: sessionCodecPreference
             });
             setStatus("authenticated; waiting for screen stream");
@@ -1044,6 +1049,22 @@ document.getElementById("connect-btn").addEventListener("click", () => {
 
         if (message.type === "resolution-error") {
             setStatus("requested resolution could not be applied on the device");
+            return;
+        }
+
+        if (message.type === "frame-rate-error") {
+            if (message.frameRate === "auto" ||
+                window.c4VideoSettings.frameRates.includes(message.frameRate)) {
+                settings.frameRate = message.frameRate;
+                frameRateEl.value = String(settings.frameRate);
+                saveSettings();
+            }
+            setStatus("requested frame rate could not be applied on the device");
+            return;
+        }
+
+        if (message.type === "video-start-error") {
+            setStatus("video stream could not start; check the selected resolution and frame rate");
         }
     });
 
@@ -1128,6 +1149,13 @@ resolutionEl.addEventListener("change", () => {
     applyCanvasResolution();
     saveSettings();
     sendRemoteSetting({ type: "resolution-settings", resolution: settings.resolution });
+});
+
+frameRateEl.addEventListener("change", () => {
+    settings.frameRate = window.c4VideoSettings.normalizeFrameRate(frameRateEl.value);
+    frameRateEl.value = String(settings.frameRate);
+    saveSettings();
+    sendRemoteSetting({ type: "frame-rate-settings", frameRate: settings.frameRate });
 });
 
 codecEl.addEventListener("change", () => {

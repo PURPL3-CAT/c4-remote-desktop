@@ -14,6 +14,7 @@ let activeAudioCall = null;
 let audioCaptureStream = null;
 let audioRequestId = 0;
 let sessionResolution = "1280x720";
+let sessionFrameRate = "auto";
 let remoteAudioEnabled = false;
 let resolutionUpdate = Promise.resolve();
 let authenticated = false;
@@ -152,24 +153,26 @@ async function startScreenShare() {
             throw new Error(source.error);
         }
         captureSourceId = source.id;
-        desktopStream = await navigator.mediaDevices.getUserMedia({
+        if (!await window.c4.notifyScreenShareStarted()) {
+            throw new Error("Unattended screen sharing is not enabled.");
+        }
+        desktopStream = await navigator.mediaDevices.getDisplayMedia({
             audio: false,
             video: {
                 cursor: "never",
-                mandatory: {
-                    chromeMediaSource: "desktop",
-                    chromeMediaSourceId: source.id,
-                    maxWidth: 3840,
-                    maxHeight: 2160,
-                    maxFrameRate: 60
-                }
+                width: { max: 3840 },
+                height: { max: 2160 },
+                frameRate: { max: 120 }
             }
         });
-        if (!await window.c4.notifyScreenShareStarted()) {
-            desktopStream.getTracks().forEach(track => track.stop());
-            desktopStream = null;
-            throw new Error("Unattended screen sharing is not enabled.");
+        const videoTrack = desktopStream.getVideoTracks()[0];
+        if (!videoTrack) {
+            throw new Error("Screen capture did not provide a video track.");
         }
+        await videoTrack.applyConstraints({
+            cursor: { exact: "never" },
+            frameRate: window.c4VideoSettings.getFrameRateConstraint("auto")
+        });
         video.srcObject = desktopStream;
         video.muted = true;
         startFastPreview();
@@ -294,8 +297,40 @@ async function setRemoteAudio(enabled, conn) {
     }
 }
 
-async function startVideoCall(conn, resolutionName, codecPreference) {
+async function applyVideoTrackConstraints(track) {
+    const resolution = VIDEO_RESOLUTIONS[sessionResolution];
+    await track.applyConstraints({
+        width: { max: resolution.width },
+        height: { max: resolution.height },
+        cursor: { exact: "never" },
+        frameRate: window.c4VideoSettings.getFrameRateConstraint(sessionFrameRate)
+    });
+}
+
+async function applyCaptureFrameRate(track, frameRate) {
+    await track.applyConstraints({
+        cursor: { exact: "never" },
+        frameRate: window.c4VideoSettings.getFrameRateConstraint(frameRate)
+    });
+}
+
+async function applySenderFrameRate(call, frameRate) {
+    const peerConnection = call.peerConnection;
+    if (!peerConnection) {
+        throw new Error("Video sender connection is unavailable.");
+    }
+    const sender = peerConnection.getSenders().find(candidate =>
+        candidate.track && candidate.track.kind === "video"
+    );
+    if (!sender) {
+        throw new Error("Video sender is unavailable.");
+    }
+    await window.c4VideoSettings.applySenderFrameRate(sender, frameRate);
+}
+
+async function startVideoCall(conn, resolutionName, codecPreference, requestedFrameRate) {
     sessionResolution = VIDEO_RESOLUTIONS[resolutionName] ? resolutionName : "1280x720";
+    sessionFrameRate = window.c4VideoSettings.normalizeFrameRate(requestedFrameRate);
     const requestedCodec = ["h264", "vp9", "vp8"].includes(codecPreference) ? codecPreference : "h264";
     const sourceTrack = desktopStream && desktopStream.getVideoTracks()[0];
     if (!sourceTrack) {
@@ -304,15 +339,8 @@ async function startVideoCall(conn, resolutionName, codecPreference) {
 
     const videoTrack = sourceTrack.clone();
     try {
-        let appliedResolution;
-        do {
-            appliedResolution = sessionResolution;
-            const resolution = VIDEO_RESOLUTIONS[appliedResolution];
-            await videoTrack.applyConstraints({
-                width: { max: resolution.width },
-                height: { max: resolution.height }
-            });
-        } while (appliedResolution !== sessionResolution);
+        await applyCaptureFrameRate(sourceTrack, sessionFrameRate);
+        await applyVideoTrackConstraints(videoTrack);
         if (dataConn !== conn || !authenticated) {
             videoTrack.stop();
             return;
@@ -326,6 +354,7 @@ async function startVideoCall(conn, resolutionName, codecPreference) {
         }
         activeCall = call;
         activeVideoTrack = videoTrack;
+        await applySenderFrameRate(call, sessionFrameRate);
         startVideoStats(call, conn, videoTrack);
         call.on("close", () => {
             if (activeCall !== call) {
@@ -366,11 +395,7 @@ async function applyVideoResolution(resolutionName, conn) {
         if (activeVideoTrack !== track) {
             return;
         }
-        const latestResolution = VIDEO_RESOLUTIONS[sessionResolution];
-        await track.applyConstraints({
-            width: { max: latestResolution.width },
-            height: { max: latestResolution.height }
-        });
+        await applyVideoTrackConstraints(track);
     };
     resolutionUpdate = resolutionUpdate.then(applyLatestResolution, applyLatestResolution);
     try {
@@ -379,6 +404,51 @@ async function applyVideoResolution(resolutionName, conn) {
         console.error("Could not apply requested video resolution:", error);
         if (dataConn === conn && conn.open) {
             conn.send({ type: "resolution-error" });
+        }
+    }
+}
+
+async function applyVideoFrameRate(frameRate, conn) {
+    const normalizedFrameRate = window.c4VideoSettings.normalizeFrameRate(frameRate);
+    const previousFrameRate = sessionFrameRate;
+    sessionFrameRate = normalizedFrameRate;
+    if (!activeVideoTrack || !activeCall) {
+        return;
+    }
+    const track = activeVideoTrack;
+    const call = activeCall;
+    const applyLatestFrameRate = async () => {
+        if (activeVideoTrack !== track || activeCall !== call) {
+            return;
+        }
+        const sourceTrack = desktopStream && desktopStream.getVideoTracks()[0];
+        if (!sourceTrack) {
+            throw new Error("Screen capture track is unavailable.");
+        }
+        await applyCaptureFrameRate(sourceTrack, sessionFrameRate);
+        await applyVideoTrackConstraints(track);
+        await applySenderFrameRate(call, sessionFrameRate);
+    };
+    resolutionUpdate = resolutionUpdate.then(applyLatestFrameRate, applyLatestFrameRate);
+    try {
+        await resolutionUpdate;
+    } catch (error) {
+        console.error("Could not apply requested video frame rate:", error);
+        sessionFrameRate = previousFrameRate;
+        try {
+            const sourceTrack = desktopStream && desktopStream.getVideoTracks()[0];
+            if (sourceTrack) {
+                await applyCaptureFrameRate(sourceTrack, previousFrameRate);
+            }
+            if (activeVideoTrack === track && activeCall === call) {
+                await applyVideoTrackConstraints(track);
+                await applySenderFrameRate(call, previousFrameRate);
+            }
+        } catch (rollbackError) {
+            console.error("Could not restore the previous video frame rate:", rollbackError);
+        }
+        if (dataConn === conn && conn.open) {
+            conn.send({ type: "frame-rate-error", frameRate: previousFrameRate });
         }
     }
 }
@@ -528,10 +598,10 @@ function initPeer(deviceId) {
                             return;
                         }
                         try {
-                            await startVideoCall(conn, message.resolution, message.codec);
+                            await startVideoCall(conn, message.resolution, message.codec, message.frameRate);
                         } catch (error) {
                             console.error("Could not start video stream:", error);
-                            conn.send({ type: "resolution-error" });
+                            conn.send({ type: "video-start-error" });
                             closeConnection();
                             return;
                         }
@@ -549,6 +619,11 @@ function initPeer(deviceId) {
 
                     if (message.type === "resolution-settings" && conn === dataConn && authenticated) {
                         await applyVideoResolution(message.resolution, conn);
+                        return;
+                    }
+
+                    if (message.type === "frame-rate-settings" && conn === dataConn && authenticated) {
+                        await applyVideoFrameRate(message.frameRate, conn);
                         return;
                     }
 
@@ -691,6 +766,10 @@ document.getElementById("screen-share-btn").addEventListener("click", async even
                 return;
             }
             captureSourceNeedsSelection = false;
+            button.textContent = "Start screen sharing";
+            document.getElementById("disable-unattended-btn").hidden = false;
+            setStatus("Screen selected. Click Start screen sharing to begin.");
+            return;
         }
         button.textContent = "Start screen sharing";
         document.getElementById("disable-unattended-btn").hidden = false;
