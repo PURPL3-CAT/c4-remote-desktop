@@ -10,7 +10,8 @@ import pyautogui
 
 # SAFER DEFAULTS
 pydirectinput.PAUSE = 0
-pydirectinput.FAILSAFE = True
+# Ctrl+K is the emergency stop; the corner fail-safe blocks relative recovery.
+pydirectinput.FAILSAFE = False
 pyautogui.PAUSE = 0
 pyautogui.FAILSAFE = False
 

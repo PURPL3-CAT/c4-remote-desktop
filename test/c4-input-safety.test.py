@@ -11,6 +11,7 @@ class FakeInput(ModuleType):
         self.calls = []
         self.PAUSE = None
         self.FAILSAFE = False
+        self.pointer_position = (100, 100)
 
     def keyDown(self, key):
         self.calls.append(("keyDown", key))
@@ -25,7 +26,13 @@ class FakeInput(ModuleType):
         self.calls.append(("mouseUp", button))
 
     def moveRel(self, dx, dy, relative=False):
+        if self.FAILSAFE and self.pointer_position == (0, 0):
+            raise RuntimeError("fail-safe triggered at screen corner")
         self.calls.append(("moveRel", dx, dy, relative))
+        self.pointer_position = (
+            self.pointer_position[0] + dx,
+            self.pointer_position[1] + dy
+        )
 
 
 class FakePyAutoGUI(ModuleType):
@@ -102,14 +109,21 @@ class InputSafetyTests(unittest.TestCase):
         self.assertFalse(c4_input.pressed_keys)
         self.assertFalse(c4_input.pressed_buttons)
 
-    def test_fail_safe_is_enabled_and_invalid_pointer_values_are_ignored(self):
-        self.assertTrue(fake_input.FAILSAFE)
+    def test_corner_recovery_and_invalid_pointer_values(self):
+        self.assertFalse(fake_input.FAILSAFE)
         c4_input.handle({"kind": "mousedown", "button": 99})
         c4_input.handle({
             "kind": "mousemove", "relative": True,
             "dx": float("inf"), "dy": 0
         })
         self.assertEqual(fake_input.calls, [])
+
+        fake_input.pointer_position = (0, 0)
+        c4_input.handle({
+            "kind": "mousemove", "relative": True, "dx": 4, "dy": 1
+        })
+
+        self.assertEqual(fake_input.calls, [("moveRel", 4, 1, True)])
 
     def test_mouse_moves_use_relative_injection(self):
         c4_input.handle({
