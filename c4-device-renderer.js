@@ -748,6 +748,9 @@ function initPeer(deviceId) {
                                 event: message.event,
                                 proof: message.proof
                             });
+                            if (accepted === "rate-limited") {
+                                return;
+                            }
                             if (!accepted) {
                                 closeConnection();
                             }

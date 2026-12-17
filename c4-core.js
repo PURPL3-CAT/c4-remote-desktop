@@ -386,15 +386,19 @@ function registerIpcHandlers() {
         assertMainFrame(event);
         if (!screenCaptureApproved ||
             !authorizedRenderers.has(event.sender.id) ||
-            !isValidInputEnvelope(envelope) ||
-            !allowInputAtCurrentRate(event.sender.id) ||
-            !credentials.verifyControllerInput(
-                event.sender.id,
-                envelope.nonce,
-                envelope.sequence,
-                envelope.event,
-                envelope.proof
-            )) {
+            !isValidInputEnvelope(envelope)) {
+            return false;
+        }
+        if (!allowInputAtCurrentRate(event.sender.id)) {
+            return "rate-limited";
+        }
+        if (!credentials.verifyControllerInput(
+            event.sender.id,
+            envelope.nonce,
+            envelope.sequence,
+            envelope.event,
+            envelope.proof
+        )) {
             return false;
         }
         if (!python || !python.stdin.writable) {
