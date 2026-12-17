@@ -8,6 +8,7 @@
   "description": "",
   "main": "c4-core.js",
   "dependencies": {
+    "@phosphor-icons/web": "^2.1.2",
     "debug": "^4.4.3",
     "env-paths": "^3.0.0",
     "graceful-fs": "^4.2.11",
