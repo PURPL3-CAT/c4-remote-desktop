@@ -38,10 +38,12 @@
         #debug-panel h2 { margin: 0 0 10px; font-size: 14px; }
         #debug-panel dl { display: grid; grid-template-columns: 1fr auto; gap: 7px 12px; margin: 0; font-size: 12px; }
         #debug-panel dt { color: var(--sub); }
-        #debug-panel dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+        #debug-panel dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; font-variant-numeric: tabular-nums; }
         #debug-route { max-width: 190px; overflow-wrap: anywhere; }
         #debug-panel .debug-section { margin: 12px 0 7px; padding-top: 9px; border-top: 1px solid #222; font-size: 12px; }
         #debug-panel-status { margin: 10px 0 0; color: var(--sub); font-size: 11px; }
+        #debug-export-actions { display: flex; gap: 8px; margin-top: 12px; }
+        #debug-export-actions button { flex: 1; }
         #settings-panel label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; font-size: 12px; }
         #settings-panel input[type="range"] { width: 120px; }
         #settings-panel select { padding: 4px; color: var(--text); background: #050608; border: 1px solid #222; border-radius: 4px; }
@@ -142,7 +144,8 @@
             <dt>Resolution</dt><dd id="debug-resolution">—</dd>
             <dt>Route</dt><dd id="debug-route">—</dd>
             <dt>Network RTT</dt><dd id="debug-rtt">—</dd>
-            <dt>Available bandwidth</dt><dd id="debug-available-bandwidth">—</dd>
+            <dt>Controller path available I/O</dt><dd id="debug-available-bandwidth">—</dd>
+            <dt>Sender path available I/O</dt><dd id="debug-sender-bandwidth">—</dd>
             <dt>Video jitter</dt><dd id="debug-jitter">—</dd>
             <dt>Jitter buffer</dt><dd id="debug-jitter-buffer">—</dd>
             <dt>Packet loss</dt><dd id="debug-loss">—</dd>
@@ -151,13 +154,34 @@
         </dl>
         <div class="debug-section">Video performance</div>
         <dl>
-            <dt>Received FPS</dt><dd id="debug-fps">—</dd>
+            <dt>Requested frame rate</dt><dd id="debug-requested-fps">—</dd>
+            <dt>Capture source track FPS</dt><dd id="debug-source-fps">—</dd>
+            <dt>Capture source observed FPS</dt><dd id="debug-source-observed-fps">—</dd>
+            <dt>Capture source resolution</dt><dd id="debug-source-resolution">—</dd>
+            <dt>Capture track FPS</dt><dd id="debug-track-fps">—</dd>
+            <dt>Sender reported FPS</dt><dd id="debug-sender-fps">—</dd>
             <dt>Encoded FPS</dt><dd id="debug-encoded-fps">—</dd>
+            <dt>Encoded resolution</dt><dd id="debug-encoded-resolution">—</dd>
+            <dt>Encoder target bitrate</dt><dd id="debug-target-bitrate">—</dd>
+            <dt>Encoder / limitation</dt><dd id="debug-encoder">—</dd>
+            <dt>Encoder dropped frames</dt><dd id="debug-encoder-dropped">—</dd>
+            <dt>Decoded FPS</dt><dd id="debug-fps">—</dd>
             <dt>Encode time / frame</dt><dd id="debug-encode">—</dd>
             <dt>Decode time / frame</dt><dd id="debug-decode">—</dd>
+            <dt>Rendered FPS</dt><dd id="debug-rendered-fps">—</dd>
+            <dt>Last video frame callback</dt><dd id="debug-render-callback-age">—</dd>
+            <dt>Receiver dropped frames</dt><dd id="debug-decoder-dropped">—</dd>
+            <dt>Video freezes</dt><dd id="debug-freezes">—</dd>
+            <dt>Decoder</dt><dd id="debug-decoder">—</dd>
             <dt>Rendered resolution</dt><dd id="debug-rendered-resolution">—</dd>
         </dl>
         <p id="debug-panel-status" role="status" aria-live="polite">Waiting for video statistics.</p>
+        <div id="debug-export-actions">
+            <button id="debug-copy-btn" type="button">Copy report</button>
+            <button id="debug-download-btn" type="button">Download report</button>
+        </div>
+        <p>Report keeps 30 seconds of stats; candidate IP addresses and access codes are excluded.</p>
+        <p id="debug-export-status" role="status" aria-live="polite"></p>
         <button id="test-mode-btn" type="button" style="width: 100%; margin-top: 12px; background: #ffaa00; color: #000;">Run 30s Lag Test</button>
     </section>
     <video id="video" autoplay playsinline></video>

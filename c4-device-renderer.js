@@ -74,14 +74,68 @@ function startVideoStats(call, conn, track) {
                 (report.kind === "video" || report.mediaType === "video") &&
                 !report.isRemote
             );
+            const sourceTrack = desktopStream && desktopStream.getVideoTracks()[0];
+            const sourceSettings = sourceTrack ? sourceTrack.getSettings() : {};
+            const sourceConstraints = sourceTrack ? sourceTrack.getConstraints() : {};
+            const trackConstraints = track.getConstraints();
             let framesEncoded = 0;
+            let framesDropped = 0;
             let totalEncodeTime = 0;
             let bytesSent = 0;
+            let reportedFps = 0;
+            let encodedWidth = 0;
+            let encodedHeight = 0;
+            let targetBitrate = 0;
+            let nackCount = 0;
+            let pliCount = 0;
+            let firCount = 0;
+            let qualityLimitationReason = null;
+            let qualityLimitationDurations = null;
+            let encoderImplementation = null;
+            let powerEfficientEncoder = null;
             for (const report of outbound) {
                 framesEncoded += Number.isFinite(report.framesEncoded) ? report.framesEncoded : 0;
+                framesDropped += Number.isFinite(report.framesDropped) ? report.framesDropped : 0;
                 totalEncodeTime += Number.isFinite(report.totalEncodeTime) ? report.totalEncodeTime : 0;
                 bytesSent += Number.isFinite(report.bytesSent) ? report.bytesSent : 0;
+                reportedFps += Number.isFinite(report.framesPerSecond) ? report.framesPerSecond : 0;
+                encodedWidth = Math.max(encodedWidth, Number.isFinite(report.frameWidth) ? report.frameWidth : 0);
+                encodedHeight = Math.max(encodedHeight, Number.isFinite(report.frameHeight) ? report.frameHeight : 0);
+                targetBitrate += Number.isFinite(report.targetBitrate) ? report.targetBitrate : 0;
+                nackCount += Number.isFinite(report.nackCount) ? report.nackCount : 0;
+                pliCount += Number.isFinite(report.pliCount) ? report.pliCount : 0;
+                firCount += Number.isFinite(report.firCount) ? report.firCount : 0;
+                qualityLimitationReason = report.qualityLimitationReason || qualityLimitationReason;
+                if (report.qualityLimitationDurations) {
+                    qualityLimitationDurations = {
+                        none: report.qualityLimitationDurations.none || 0,
+                        cpu: report.qualityLimitationDurations.cpu || 0,
+                        bandwidth: report.qualityLimitationDurations.bandwidth || 0,
+                        other: report.qualityLimitationDurations.other || 0
+                    };
+                }
+                encoderImplementation = report.encoderImplementation || encoderImplementation;
+                if (typeof report.powerEfficientEncoder === "boolean") {
+                    powerEfficientEncoder = report.powerEfficientEncoder;
+                }
             }
+            const mediaSource = reports.find(report =>
+                report.type === "media-source" &&
+                (!report.trackIdentifier || report.trackIdentifier === track.id)
+            );
+            const transport = reports.find(report =>
+                report.type === "transport" && report.selectedCandidatePairId
+            );
+            const selectedPair = transport
+                ? reports.find(report => report.id === transport.selectedCandidatePairId)
+                : reports.find(report => report.type === "candidate-pair" &&
+                    (report.selected || (report.nominated && report.state === "succeeded")));
+            const localCandidate = selectedPair && reports.find(report =>
+                report.id === selectedPair.localCandidateId
+            );
+            const remoteCandidate = selectedPair && reports.find(report =>
+                report.id === selectedPair.remoteCandidateId
+            );
             const now = performance.now();
             const elapsedSeconds = previousOutboundStats ? (now - previousOutboundStats.timestamp) / 1000 : 0;
             const framesDelta = previousOutboundStats ? framesEncoded - previousOutboundStats.frames : 0;
@@ -95,7 +149,66 @@ function startVideoStats(call, conn, track) {
                     encodeMs: framesDelta > 0 && encodeDelta >= 0 ? encodeDelta * 1000 / framesDelta : null,
                     sendKbps: elapsedSeconds > 0 && bytesDelta >= 0 ? bytesDelta * 8 / elapsedSeconds / 1000 : null,
                     width: Number.isFinite(trackSettings.width) ? trackSettings.width : null,
-                    height: Number.isFinite(trackSettings.height) ? trackSettings.height : null
+                    height: Number.isFinite(trackSettings.height) ? trackSettings.height : null,
+                    trackFrameRate: Number.isFinite(trackSettings.frameRate) ? trackSettings.frameRate : null,
+                    trackFrameRateConstraint: trackConstraints.frameRate || null,
+                    requestedFrameRate: sessionFrameRate,
+                    runtime: {
+                        userAgent: navigator.userAgent,
+                        hardwareConcurrency: Number.isFinite(navigator.hardwareConcurrency)
+                            ? navigator.hardwareConcurrency
+                            : null,
+                        deviceMemoryGb: Number.isFinite(navigator.deviceMemory)
+                            ? navigator.deviceMemory
+                            : null
+                    },
+                    sourceTrack: {
+                        readyState: sourceTrack ? sourceTrack.readyState : null,
+                        frameRate: Number.isFinite(sourceSettings.frameRate) ? sourceSettings.frameRate : null,
+                        width: Number.isFinite(sourceSettings.width) ? sourceSettings.width : null,
+                        height: Number.isFinite(sourceSettings.height) ? sourceSettings.height : null,
+                        frameRateConstraint: sourceConstraints.frameRate || null,
+                        mediaSourceFps: mediaSource && Number.isFinite(mediaSource.framesPerSecond)
+                            ? mediaSource.framesPerSecond
+                            : null,
+                        mediaSourceFrames: mediaSource && Number.isFinite(mediaSource.frames)
+                            ? mediaSource.frames
+                            : null,
+                        mediaSourceDroppedFrames: mediaSource && Number.isFinite(mediaSource.droppedFrames)
+                            ? mediaSource.droppedFrames
+                            : null
+                    },
+                    sender: {
+                        fps: reportedFps || null,
+                        framesEncoded,
+                        framesDropped,
+                        width: encodedWidth || null,
+                        height: encodedHeight || null,
+                        targetBitrate: targetBitrate || null,
+                        qualityLimitationReason,
+                        qualityLimitationDurations,
+                        encoderImplementation,
+                        powerEfficientEncoder,
+                        nackCount,
+                        pliCount,
+                        firCount
+                    },
+                    senderNetwork: selectedPair ? {
+                        state: selectedPair.state || null,
+                        currentRoundTripTimeMs: Number.isFinite(selectedPair.currentRoundTripTime)
+                            ? selectedPair.currentRoundTripTime * 1000
+                            : null,
+                        availableIncomingBitrate: Number.isFinite(selectedPair.availableIncomingBitrate)
+                            ? selectedPair.availableIncomingBitrate
+                            : null,
+                        availableOutgoingBitrate: Number.isFinite(selectedPair.availableOutgoingBitrate)
+                            ? selectedPair.availableOutgoingBitrate
+                            : null,
+                        localCandidateType: localCandidate && localCandidate.candidateType || null,
+                        remoteCandidateType: remoteCandidate && remoteCandidate.candidateType || null,
+                        protocol: localCandidate && localCandidate.protocol || null,
+                        relayProtocol: localCandidate && localCandidate.relayProtocol || null
+                    } : null
                 }
             });
             previousOutboundStats = { timestamp: now, frames: framesEncoded, encodeTime: totalEncodeTime, bytes: bytesSent };
