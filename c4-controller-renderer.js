@@ -36,8 +36,6 @@ const settingsButton = document.getElementById("settings-btn");
 const settingsPanel = document.getElementById("settings-panel");
 const debugButton = document.getElementById("debug-btn");
 const debugPanel = document.getElementById("debug-panel");
-const experimentsButton = document.getElementById("experiments-btn");
-const experimentsPanel = document.getElementById("experiments-panel");
 const testModeButton = document.getElementById("test-mode-btn");
 const audioEnabledEl = document.getElementById("audio-enabled");
 const mouseSpeedEl = document.getElementById("mouse-speed");
@@ -50,12 +48,6 @@ const codecEl = document.getElementById("video-codec");
 const jitterBufferTargetEl = document.getElementById("jitter-buffer-target");
 const jitterBufferTargetValueEl = document.getElementById("jitter-buffer-target-value");
 const jitterBufferStatusEl = document.getElementById("jitter-buffer-status");
-const frameInterpolationEl = document.getElementById("frame-interpolation");
-const videoUpscalingEl = document.getElementById("video-upscaling");
-const experimentStatusEl = document.getElementById("experiment-status");
-const videoRenderer = window.c4WebGpuVideo.create(canvas, ctx, message => {
-    experimentStatusEl.textContent = message;
-});
 const vaultPinEl = document.getElementById("credential-vault-pin");
 const vaultStatusEl = document.getElementById("credential-vault-status");
 const unlockCredentialsButton = document.getElementById("unlock-credentials-btn");
@@ -69,9 +61,7 @@ const DEFAULT_SETTINGS = {
     resolution: "1280x720",
     frameRate: "auto",
     codec: "h264",
-    jitterBufferTargetMs: 0,
-    frameInterpolation: false,
-    upscale: 1
+    jitterBufferTargetMs: 0
 };
 const RESOLUTIONS = new Set([
     "1280x720", "960x540", "640x360",
@@ -231,16 +221,6 @@ function setSettingsPanelOpen(open) {
     settingsButton.setAttribute("aria-expanded", String(open));
     if (open) {
         setDebugPanelOpen(false);
-        setExperimentPanelOpen(false);
-    }
-}
-
-function setExperimentPanelOpen(open) {
-    experimentsPanel.hidden = !open;
-    experimentsButton.setAttribute("aria-expanded", String(open));
-    if (open) {
-        setSettingsPanelOpen(false);
-        setDebugPanelOpen(false);
     }
 }
 
@@ -249,7 +229,6 @@ function setDebugPanelOpen(open) {
     debugButton.setAttribute("aria-expanded", String(open));
     if (open) {
         setSettingsPanelOpen(false);
-        setExperimentPanelOpen(false);
         updateDebugStats();
         clearInterval(debugStatsTimer);
         debugStatsTimer = setInterval(updateDebugStats, 1000);
@@ -264,11 +243,8 @@ settingsButton.addEventListener("click", () => {
 });
 
 debugButton.addEventListener("click", () => {
+debugButton.addEventListener("click", () => {
     setDebugPanelOpen(debugPanel.hidden);
-});
-
-experimentsButton.addEventListener("click", () => {
-    setExperimentPanelOpen(experimentsPanel.hidden);
 });
 
 testModeButton.addEventListener("click", async () => {
@@ -344,20 +320,18 @@ testModeButton.addEventListener("click", async () => {
         }
     }, 30_000);
 });
+    setDebugPanelOpen(debugPanel.hidden);
+});
 
 document.getElementById("save-credentials-btn").addEventListener("click", saveCredentials);
 unlockCredentialsButton.addEventListener("click", unlockCredentials);
 forgetCredentialsButton.addEventListener("click", forgetCredentials);
 
 document.addEventListener("keydown", event => {
-    if (event.key === "Escape" &&
-        (!settingsPanel.hidden || !experimentsPanel.hidden || !debugPanel.hidden)) {
+    if (event.key === "Escape" && (!settingsPanel.hidden || !debugPanel.hidden)) {
         if (!settingsPanel.hidden) {
             setSettingsPanelOpen(false);
             settingsButton.focus();
-        } else if (!experimentsPanel.hidden) {
-            setExperimentPanelOpen(false);
-            experimentsButton.focus();
         } else {
             setDebugPanelOpen(false);
             debugButton.focus();
@@ -369,10 +343,6 @@ document.addEventListener("pointerdown", event => {
     if (!settingsPanel.hidden && !settingsPanel.contains(event.target) &&
         !settingsButton.contains(event.target)) {
         setSettingsPanelOpen(false);
-    }
-    if (!experimentsPanel.hidden && !experimentsPanel.contains(event.target) &&
-        !experimentsButton.contains(event.target)) {
-        setExperimentPanelOpen(false);
     }
     if (!debugPanel.hidden && !debugPanel.contains(event.target) && !debugButton.contains(event.target)) {
         setDebugPanelOpen(false);
@@ -553,11 +523,7 @@ function loadSettings() {
             jitterBufferTargetMs: Number.isInteger(stored.jitterBufferTargetMs) &&
                 stored.jitterBufferTargetMs >= 0 && stored.jitterBufferTargetMs <= 500
                 ? stored.jitterBufferTargetMs
-                : DEFAULT_SETTINGS.jitterBufferTargetMs,
-            frameInterpolation: typeof stored.frameInterpolation === "boolean"
-                ? stored.frameInterpolation
-                : DEFAULT_SETTINGS.frameInterpolation,
-            upscale: window.c4WebGpuVideo.normalizeScale(stored.upscale)
+                : DEFAULT_SETTINGS.jitterBufferTargetMs
         };
     } catch (error) {
         console.error("Could not load controller settings:", error);
@@ -572,8 +538,6 @@ function loadSettings() {
     frameRateEl.value = String(settings.frameRate);
     codecEl.value = settings.codec;
     jitterBufferTargetEl.value = String(settings.jitterBufferTargetMs);
-    frameInterpolationEl.checked = settings.frameInterpolation;
-    videoUpscalingEl.value = String(settings.upscale);
     updateJitterBufferTarget();
     applyCanvasResolution();
     audio.muted = !settings.audio;
@@ -637,37 +601,19 @@ function sendInput(event) {
 }
 
 function startFastPreview() {
-    const render = now => {
+    const render = () => {
         if (video.readyState >= 2) {
-            if (!video.requestVideoFrameCallback) {
-                videoRenderer.submitFrame(video, now, settings.frameInterpolation);
-            }
-            const [nativeWidth, nativeHeight] = settings.resolution.split("x").map(Number);
-            videoRenderer.render(video, {
-                interpolate: settings.frameInterpolation,
-                scale: settings.upscale,
-                nativeWidth,
-                nativeHeight
-            }, now);
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         }
         if (video.srcObject) {
-            requestAnimationFrame(render);
+            if (video.requestVideoFrameCallback) {
+                video.requestVideoFrameCallback(render);
+            } else {
+                requestAnimationFrame(render);
+            }
         }
     };
-    if (video.requestVideoFrameCallback) {
-        const submitFrame = (now, metadata) => {
-            if (!video.srcObject) {
-                return;
-            }
-            const timestamp = Number.isFinite(metadata.expectedDisplayTime)
-                ? metadata.expectedDisplayTime
-                : now;
-            videoRenderer.submitFrame(video, timestamp, settings.frameInterpolation);
-            video.requestVideoFrameCallback(submitFrame);
-        };
-        video.requestVideoFrameCallback(submitFrame);
-    }
-    render(performance.now());
+    render();
 }
 
 function setupInputCapture() {
@@ -1198,20 +1144,6 @@ jitterBufferTargetEl.addEventListener("input", () => {
         : `${settings.jitterBufferTargetMs} ms`;
     saveSettings();
     updateJitterBufferTarget();
-});
-
-frameInterpolationEl.addEventListener("change", () => {
-    settings.frameInterpolation = frameInterpolationEl.checked;
-    saveSettings();
-    if (settings.frameInterpolation) {
-        videoRenderer.computeFlow();
-    }
-});
-
-videoUpscalingEl.addEventListener("change", () => {
-    settings.upscale = window.c4WebGpuVideo.normalizeScale(videoUpscalingEl.value);
-    videoUpscalingEl.value = String(settings.upscale);
-    saveSettings();
 });
 
 document.getElementById("fullscreen-btn").addEventListener("click", () => {
