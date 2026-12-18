@@ -15,7 +15,7 @@
     <script src="./c4-controller-renderer.js" defer></script>
     <style>
         :root {
-            --bg: #030406; --panel: #12161c; --accent: #00e5ff; --accent-hover: #00f2ff; --danger: #ff4b7c;
+            --bg: #030406; --panel: #12161c; --accent: #700000; --accent-hover: #7b1818; --danger: #ff4b7c;
             --text: #e6f0ff; --sub: #8899aa; --glow: rgba(0, 229, 255, 0.5);
             --border-color: #1a222e;
         }
@@ -40,6 +40,7 @@
             cursor: pointer; transition: all 0.2s ease;
             display: inline-flex; align-items: center; gap: 5px;
             border: 1px solid rgba(0, 229, 255, 0.2);
+            color: white;
         }
         button:hover { background: var(--accent-hover); transform: translateY(-1px); box-shadow: 0 2px 8px rgba(0, 229, 255, 0.3); }
         button:active { transform: translateY(0); }
@@ -100,11 +101,11 @@
     <div id="topbar">
         <input id="device-id" type="text" placeholder="Device ID" autocomplete="off" aria-label="Device ID">
         <input id="access-code" type="password" placeholder="Reusable access code" autocomplete="off" aria-label="Reusable access code">
-        <button id="connect-btn"><i class="ph-fill ph-monitor-play" style="color: black"></i>Connect</button>
-        <button id="fullscreen-btn"><i class="ph-fill ph-frame-corners" style="color: black"></i>Fullscreen</button>
-        <button id="release-btn">Release keys</button>
-        <button id="settings-btn" type="button" aria-expanded="false" aria-controls="settings-panel"><i class="ph-fill ph-gear-six" style="color: black"></i>Settings</button>
-        <button id="debug-btn" type="button" aria-expanded="false" aria-controls="debug-panel"><i class="ph-fill ph-bug" style="color: black"></i>Debug</button>
+        <button id="connect-btn"><i class="ph-fill ph-monitor-play" style="color: white"></i>Connect</button>
+        <button id="fullscreen-btn"><i class="ph-fill ph-frame-corners" style="color: white"></i>Fullscreen</button>
+        <button id="settings-btn" type="button" aria-expanded="false" aria-controls="settings-panel"><i class="ph-fill ph-gear-six" style="color: white"></i>Settings</button>
+        <button id="debug-btn" type="button" aria-expanded="false" aria-controls="debug-panel"><i class="ph-fill ph-bug" style="color: white"></i>Debug</button>
+        <button id="release-btn"><i class="ph-fill ph-wrench" style="color: white"></i>Release keys</button>
         <div id="status">connecting to rendezvous service…</div>
     </div>
     <section id="settings-panel" aria-label="Controller settings" hidden>
