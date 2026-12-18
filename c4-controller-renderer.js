@@ -910,6 +910,10 @@ function setupInputCapture() {
     }
 
     function onKeyDown(event) {
+        if (event.key === "Escape") {
+            event.preventDefault();
+        }
+
         if (specialKeys.has(event.key) || event.ctrlKey || event.altKey || event.metaKey) {
             event.preventDefault();
         }
